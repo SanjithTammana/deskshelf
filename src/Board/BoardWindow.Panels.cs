@@ -26,10 +26,12 @@ internal sealed partial class BoardWindow
             row.Children.Add(button);
         }
         var help = Look.Text("Drag to move  ·  pull a corner to resize  ·  − removes", 10, Look.Dim);
+        if (Width < 1100) help.Visibility = Visibility.Collapsed;
         help.Margin = new Thickness(10, 0, 12, 0);
         row.Children.Add(help);
         Add("+ Widget", ShowGallery);
         Add("+ App", ShowApps);
+        Add("+ Page", AddPage);
         Add("Themes", ShowThemes);
         Add("Done", () => { CloseOverlay(); SetEditing(false); }, true);
         _toolbar = Look.Panel(20);
@@ -51,8 +53,8 @@ internal sealed partial class BoardWindow
         var added = false;
         foreach (var file in files.Where(f => Board.Exists(f) && !Board.Tiles.Any(t => t.Apps.Contains(f, StringComparer.OrdinalIgnoreCase))))
         {
-            var tile = new Tile { Apps = { file } };
-            if (Board.Nearest(tile, (at.X - _padX) / P - 0.5, (at.Y - _padY) / P - 0.5) is null) { Notify("The screen is full."); break; }
+            var tile = new Tile { Apps = { file }, Page = Board.Page };
+            if (Board.Nearest(tile, (at.X - _padX) / P - 0.5, (at.Y - _padY) / P - 0.5) is null) { Notify("This page is full. Add a page, or drag it to another."); break; }
             Board.Put(tile, (at.X - _padX) / P - 0.5, (at.Y - _padY) / P - 0.5);
             added = true;
         }
@@ -146,8 +148,8 @@ internal sealed partial class BoardWindow
     // Dock on whichever side hides fewer tiles.
     private Point SideSpot(double w)
     {
-        var left = Board.Tiles.Count(t => _padX + t.X * P < w + 8);
-        var right = Board.Tiles.Count(t => _padX + t.X * P + Size(t.W) > Width - w - 8);
+        var left = Board.Tiles.Count(t => t.Page == Board.Page && _padX + t.X * P < w + 8);
+        var right = Board.Tiles.Count(t => t.Page == Board.Page && _padX + t.X * P + Size(t.W) > Width - w - 8);
         return new Point(left <= right ? 8 : Width - w - 8, 8);
     }
 
@@ -200,8 +202,8 @@ internal sealed partial class BoardWindow
 
     public void AddWidget(string kind, int w, int h)
     {
-        var tile = new Tile { Kind = kind, W = w, H = h };
-        if (Board.Nearest(tile, (Board.Columns - w) / 2.0, 0) is null) { CloseOverlay(); Notify("No room for that size. Remove or shrink something."); return; }
+        var tile = new Tile { Kind = kind, W = w, H = h, Page = Board.Page };
+        if (Board.Nearest(tile, (Board.Columns - w) / 2.0, 0) is null) { CloseOverlay(); Notify("No room for that size on this page. Add a page, or shrink something."); return; }
         CloseOverlay();
         Board.Put(tile, (Board.Columns - w) / 2.0, 0);
         Rebuild();
@@ -304,8 +306,8 @@ internal sealed partial class BoardWindow
         var label = Board.Stem(path);
         CloseOverlay();
         if (Board.Tiles.Any(t => t.Apps.Contains(path, StringComparer.OrdinalIgnoreCase))) { Notify($"{label} is already on the screen."); return; }
-        var tile = new Tile { Apps = { path } };
-        if (Board.Nearest(tile, Board.Columns / 2.0, 0) is null) { Notify("The screen is full."); return; }
+        var tile = new Tile { Apps = { path }, Page = Board.Page };
+        if (Board.Nearest(tile, Board.Columns / 2.0, 0) is null) { Notify("This page is full. Add a page first."); return; }
         Board.Put(tile, Board.Columns / 2.0, 0);
         Rebuild();
         Changed();

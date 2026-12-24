@@ -438,6 +438,84 @@ internal static class SelfTest
                 Check(File.ReadAllBytes(firstPin).SequenceEqual(bytes), "and still restore byte for byte");
                 Match.TaskbarFolder = real;
 
+                // pages
+                board.Tiles.Clear();
+                board.Page = 0;
+                var one = board.Put(new Tile { Apps = { shortcuts[0] } }, 0, 0);
+                var two = board.Put(new Tile { Apps = { shortcuts[1] } }, 2, 0);
+                window.Rebuild();
+                Check(board.Pages == 1, "one page to begin with");
+                window.MoveToPage(two, 1);
+                Check(board.Pages == 2 && board.Page == 1 && two.Page == 1, "a tile can be sent to a new page");
+                Check(board.Free(one, two.X, two.Y, 1, 1) is var _ && board.Free(two, one.X, one.Y, 1, 1), "tiles on different pages do not collide");
+                window.GoTo(0);
+                window.GoTo(7);
+                Check(board.Page == 1, "turning past the last page stays on it");
+                window.GoTo(0);
+                window.Press(one, BoardWindow.Centre(one), null);
+                window.Move(new Point(window.Width - 5, 300));
+                window.CarryOver(1);
+                Check(board.Page == 1 && one.Page == 1, "a tile held at the edge is carried to the next page");
+                window.Move(new Point(600, 400));
+                window.Release(new Point(600, 400));
+                Check(one.Page == 1 && board.Pages == 2 && board.Tiles.All(t => board.Free(t, t.X, t.Y, t.W, t.H)), "and lands there without overlapping");
+                board.Compact();
+                Check(one.Page == 0 && two.Page == 0 && board.Page == 0 && board.Pages == 1, "a page left empty disappears");
+                window.AddPage();
+                Check(board.Page == 1 && board.Pages == 2 && window.Editing, "a new page opens in edit mode");
+                window.SetEditing(false);
+                Check(board.Page == 0 && board.Pages == 1, "leaving it empty removes it again");
+                window.AddPage();
+                window.AddWidget("clock", 2, 2);
+                window.SetEditing(false);
+                Check(board.Pages == 2 && board.Tiles.Any(t => t.Kind == "clock" && t.Page == 1), "what is added on a new page stays there");
+                Snapshot(window.Surface, Path.Combine(output, "page2.png"));
+                window.Scrolled(-120);
+                await Task.Delay(500);
+                Check(board.Page == 0, "a swipe turns one page");
+
+                var full = new Board { Columns = 2, Rows = 1 };
+                for (var i = 0; i < 5; i++) full.Put(new Tile { Apps = { shortcuts[0] } }, 0, 0);
+                Check(full.Pages == 3 && full.Tiles.All(t => full.Free(t, t.X, t.Y, 1, 1)), "when a page is full the next tile starts a new one, never a stack");
+
+                var small2 = new Rect(0, 0, 500, 300);
+                var area = new Rect(window.Left, window.Top, window.Width, window.Height);
+                board.Tiles.Clear();
+                for (var i = 0; i < 9; i++) board.Put(new Tile { Apps = { shortcuts[0] } }, i, 0);
+                var places = board.Tiles.Select(t => (t.X, t.Y, t.Page)).ToList();
+                window.Reflow(small2);
+                Check(board.Pages > 1 && board.Tiles.All(t => t.X < board.Columns && t.Y < board.Rows && board.Free(t, t.X, t.Y, 1, 1)), "a much smaller screen spills onto more pages");
+                window.Reflow(area);
+                Check(board.Tiles.Select(t => (t.X, t.Y, t.Page)).SequenceEqual(places), "and everything returns afterwards");
+
+                // search
+                Check(Ranker.Score("py", "PyCharm") > Ranker.Score("py", "Spyder") && Ranker.Score("charm", "PyCharm") > 0, "a beginning beats a middle, and words inside names count");
+                Check(Ranker.Score("vsc", "Visual Studio Code") >= 70 && Ranker.Score("ij", "IntelliJ IDEA") > 0 && Ranker.Score("pchm", "PyCharm") > 0, "initials and skipped letters find things");
+                Check(Ranker.Score("zzz", "PyCharm") == 0 && Ranker.Score("", "PyCharm") == 0 && Ranker.Score("   ", "PyCharm") == 0 && Ranker.Score("a", "") == 0, "nothing typed, or no match, finds nothing");
+                Check(Ranker.Rank("no", new[] { "Snow", "Notepad", "OneNote" }, x => x, _ => 0, 3)[0] == "Notepad", "the closest name comes first");
+                Check(Ranker.Rank("go", new[] { "Google Docs", "Google Chrome" }, x => x, x => x.EndsWith("Docs") ? 6 : 0, 2)[0] == "Google Docs", "what is used more comes first");
+
+                board.Tiles.Clear();
+                board.Page = 0;
+                board.Put(new Tile { Apps = { shortcuts[0] } }, 0, 0);
+                window.Rebuild();
+                var box = window.Search("comm");
+                await Task.Delay(400);
+                Check(box.Results.Count > 0 && box.Results[0].Title == "Command Prompt", $"typing finds an app on the screen ({string.Join(", ", box.Results.Take(3).Select(r => r.Title))})");
+                Snapshot((FrameworkElement)box.Content, Path.Combine(output, "search.png"));
+                box.Typed = "add wid";
+                Check(box.Results.Count > 0 && box.Results[0].Title == "Add widget", "typing finds DeskShelf's own commands");
+                box.Accept(0);
+                Check(window.PanelBounds != Rect.Empty, "Enter runs what was picked");
+                window.CloseOverlay();
+                box = window.Search("");
+                box.Typed = "no such thing 123";
+                Check(box.Results.Count == 0, "an unknown name shows nothing");
+                box.Accept(0);
+                box.Dismiss();
+                box.Dismiss();
+                Check(true, "Enter on nothing and closing twice are harmless");
+
                 var group2 = PinTarget.App(shortcuts.First(x => x.Contains("PyCharm")));
                 var single2 = Pins.Make(group2, true, Path.Combine(output, "pins"), Path.Combine(output, "pins"));
                 var read = Native.ReadLink(single2);

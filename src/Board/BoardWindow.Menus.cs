@@ -21,6 +21,7 @@ internal sealed partial class BoardWindow
         var menu = NewMenu();
         foreach (var (text, run) in new (string, Action)[]
         {
+            (SearchKey is null ? "Search…" : $"Search…   {SearchKey}", () => Search("")), ("Add page", AddPage),
             ("Add widget…", ShowGallery), ("Add app…", ShowApps), ("Themes…", ShowThemes), (Editing ? "Done editing" : "Edit layout", () => SetEditing(!Editing)),
             ("Close DeskShelf (old desktop)", () => Application.Current.Shutdown())
         })
@@ -61,7 +62,7 @@ internal sealed partial class BoardWindow
                     Item("Open file location", () => Reveal(one));
                 }
                 Item($"Pin {name} to taskbar", () => PinRequested?.Invoke(PinTarget.App(one)));
-                if (t.Apps.Count > 1) Item("Move out of group", () => { Board.Take(t, one); Board.Put(new Tile { Apps = { one } }, t.X, t.Y + t.H); Rebuild(); Changed(); });
+                if (t.Apps.Count > 1) Item("Move out of group", () => { Board.Take(t, one); Board.Put(new Tile { Apps = { one }, Page = t.Page }, t.X, t.Y + t.H); Rebuild(); Changed(); });
                 Item("Remove from screen", () => { Board.Take(t, one); Rebuild(); Changed(); });
             }
             if (t.Apps.Count > 1)
@@ -78,7 +79,7 @@ internal sealed partial class BoardWindow
                 Item("Ungroup", () =>
                 {
                     Board.Tiles.Remove(t);
-                    foreach (var a in t.Apps) Board.Put(new Tile { Apps = { a } }, t.X, t.Y);
+                    foreach (var a in t.Apps) Board.Put(new Tile { Apps = { a }, Page = t.Page }, t.X, t.Y);
                     Rebuild();
                     Changed();
                 });
@@ -108,6 +109,15 @@ internal sealed partial class BoardWindow
             Item("Remove widget", () => { Board.Tiles.Remove(t); Rebuild(); Changed(); });
         }
 
+        Line();
+        var move = Item("Move to page");
+        into = move;
+        for (var page = 0; page < Math.Min(Board.Pages + 1, Board.MostPages); page++)
+        {
+            var to = page;
+            Item(page < Board.Pages ? $"Page {page + 1}" : "New page", () => MoveToPage(t, to), page == t.Page);
+        }
+        into = menu;
         Line();
         Item("Add widget…", ShowGallery);
         Item("Add app…", ShowApps);

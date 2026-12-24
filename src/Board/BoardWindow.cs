@@ -76,7 +76,13 @@ internal sealed partial class BoardWindow : Window
         MouseMove += (_, e) => Move(e.GetPosition(_canvas));
         MouseLeftButtonUp += (_, e) => Release(e.GetPosition(_canvas));
         LostMouseCapture += (_, _) => { if (_tile is not null && !Simulating && Mouse.LeftButton != MouseButtonState.Pressed) Release(_from); };
-        KeyDown += (_, e) => { if (e.Key == Key.Escape) Back(); };
+        KeyDown += (_, e) =>
+        {
+            if (e.Key == Key.Escape) Back();
+            else if (e.Key is Key.Left or Key.Right && Keyboard.Modifiers == ModifierKeys.Control && _overlay is null) GoTo(Board.Page + (e.Key == Key.Left ? -1 : 1));
+        };
+        WatchPageGestures();
+        WatchSearchKeys();
         // Empty space: hold to edit, click to step back, right-click for the menu.
         _canvas.MouseLeftButtonDown += (_, e) =>
         {
@@ -107,9 +113,16 @@ internal sealed partial class BoardWindow : Window
         Board.Columns = (int)((work.Width - Pad * 2 + Look.Gap) / P);
         Board.Rows = (int)((work.Height - Pad * 2 - BarSpace + Look.Gap) / P);
         (_padX, _padY) = (Math.Round((work.Width - (Board.Columns * P - Look.Gap)) / 2), Math.Round((work.Height - (Board.Rows * P - Look.Gap)) / 2));
-        foreach (var t in Board.Tiles.Where(t => t.Home is { Length: 2 })) (t.X, t.Y, t.Home) = (t.Home![0], t.Home[1], null);
+        foreach (var t in Board.Tiles.Where(t => t.Home is { Length: >= 2 }))
+            (t.X, t.Y, t.Page, t.Home) = (t.Home![0], t.Home[1], t.Home.Length > 2 ? t.Home[2] : t.Page, null);
         foreach (var t in Board.Tiles.Where(t => !Board.Free(t, t.X, t.Y, t.W, t.H)).ToList())
-            if (Board.Nearest(t, t.X, t.Y) is var (x, y)) (t.Home, t.X, t.Y) = (new[] { t.X, t.Y }, x, y);
+        {
+            var home = new[] { t.X, t.Y, t.Page };
+            var spot = Board.Nearest(t, t.X, t.Y);
+            while (spot is null && t.Page < home[2] + Board.MostPages) { t.Page++; spot = Board.Nearest(t, t.X, t.Y); }
+            if (spot is var (x, y)) (t.Home, t.X, t.Y) = (home, x, y);
+            else t.Page = home[2];
+        }
         Rebuild();
     }
 
@@ -128,6 +141,7 @@ internal sealed partial class BoardWindow : Window
     {
         if (Editing == on) return;
         Editing = on;
+        if (!on && Board.Compact()) Changed();
         Rebuild();
         if (on && !Simulating) Activate();
     }
@@ -143,7 +157,8 @@ internal sealed partial class BoardWindow : Window
         if (Editing) _canvas.Children.Add(new System.Windows.Shapes.Rectangle { Width = Width, Height = Height, Fill = Look.Solid(Colors.Black, 0.35), IsHitTestVisible = false });
         _ghost.BorderBrush = Look.Dim;
         _canvas.Children.Add(_ghost);
-        foreach (var t in Board.Tiles) Add(t);
+        foreach (var t in Board.Tiles.Where(t => t.Page == Board.Page)) Add(t);
+        AddPageDots();
         if (Editing && Board.Held is null) AddToolbar();
         ShowOverlay();
         if (_note is not null) _canvas.Children.Add(_note);
@@ -449,6 +464,7 @@ internal sealed partial class BoardWindow : Window
         if (_open != t || grip) Collapse();
         _dwell.Stop();
         (_tile, _app, _from, _resizing, _pulling, _moved, _held, _target) = (t, app, at, grip, false, false, false, null);
+        _fromPage = t.Page;
         _origin = new Point(_padX + t.X * P, _padY + t.Y * P);
         if (!Editing && !grip) { _hold.Stop(); _hold.Start(); }
     }
@@ -457,11 +473,13 @@ internal sealed partial class BoardWindow : Window
     {
         _dwell.Stop();
         (_tile, _app, _from, _resizing, _pulling, _moved, _held, _target) = (t, app, at, false, true, false, false, null);
+        _fromPage = t.Page;
     }
 
     public void Move(Point at)
     {
         if (_tile is null) return;
+        _at = at;
         if (!_moved && (at - _from).Length < 8) return; // a shaky click is still a click
         if (!_moved) { _moved = true; _hold.Stop(); Collapse(); }
 
@@ -473,6 +491,8 @@ internal sealed partial class BoardWindow : Window
             if (w != _tile.W || h != _tile.H) Resize(_tile, w, h);
             return;
         }
+
+        TurnAtEdge(at);
 
         if (_pulling)
         {
@@ -533,6 +553,7 @@ internal sealed partial class BoardWindow : Window
         if (_tile is null) return;
         var (t, app, moved, pulling, resizing, target) = (_tile, _app, _moved, _pulling, _resizing, _target);
         _tile = null;
+        _turn.Stop();
         if (_views.TryGetValue(t, out var pressed)) Dip(pressed, false);
         _ghost.Visibility = Visibility.Hidden;
         if (_carried is not null) { _canvas.Children.Remove(_carried); _carried = null; }
@@ -557,11 +578,11 @@ internal sealed partial class BoardWindow : Window
         if (pulling)
         {
             var into = TargetAt(t, at);
-            var onItself = Math.Abs(at.X - Centre(t).X) <= Size(t.W) / 2 && Math.Abs(at.Y - Centre(t).Y) <= Size(t.H) / 2;
+            var onItself = t.Page == Board.Page && Math.Abs(at.X - Centre(t).X) <= Size(t.W) / 2 && Math.Abs(at.Y - Centre(t).Y) <= Size(t.H) / 2;
             if (onItself) return;
             Board.Take(t, app!);
             if (into is not null) Board.Merge(new Tile { Apps = { app! } }, into);
-            else Board.Put(new Tile { Apps = { app! } }, column, row);
+            else Board.Put(new Tile { Apps = { app! }, Page = Board.Page }, column, row);
             Rebuild();
         }
         else if (target is not null)
@@ -574,6 +595,7 @@ internal sealed partial class BoardWindow : Window
         {
             var view = _views[t];
             if (Board.Nearest(t, (Canvas.GetLeft(view) - _padX) / P, (Canvas.GetTop(view) - _padY) / P) is var (x, y)) (t.X, t.Y, t.Home) = (x, y, null);
+            else if (t.Page != _fromPage) { t.Page = _fromPage; Notify("That page is full."); GoTo(_fromPage); return; }
             System.Windows.Controls.Panel.SetZIndex(view, 0);
             Place(t, true);
             // The pointer is still over the tile it just dropped: that is not a request to open it.
@@ -583,7 +605,7 @@ internal sealed partial class BoardWindow : Window
     }
 
     private Tile? TargetAt(Tile moving, Point at) => Board.Tiles.FirstOrDefault(o =>
-        o != moving && o.Kind == "apps" &&
+        o != moving && o.Kind == "apps" && o.Page == Board.Page &&
         Math.Abs(at.X - Centre(o).X) < Size(o.W) / 2 - 16 && Math.Abs(at.Y - Centre(o).Y) < Size(o.H) / 2 - 16);
 
     private void Highlight(Tile t, bool on)
@@ -604,6 +626,8 @@ internal sealed partial class BoardWindow : Window
         // A double click, from habit, must not open two copies.
         if (app == _launched && Environment.TickCount64 - _launchedAt < 1000 && !asAdmin) return;
         (_launched, _launchedAt) = (app, Environment.TickCount64);
+        Board.Uses[app] = Board.Uses.GetValueOrDefault(app) + 1;
+        Changed();
         _level?.Lower();
         // Windows can take a while to start something; wait for it somewhere else.
         var starter = new Thread(() =>

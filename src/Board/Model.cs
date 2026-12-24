@@ -13,7 +13,8 @@ public sealed class Tile
     public int Y { get; set; }
     public int W { get; set; } = 1;
     public int H { get; set; } = 1;
-    public int[]? Home { get; set; } // where it sits on the usual screen, while a smaller one has moved it
+    public int Page { get; set; }
+    public int[]? Home { get; set; } // x, y and page on the usual screen, while a smaller one has moved it
     public Dictionary<string, string> Options { get; set; } = new();
 }
 
@@ -30,12 +31,35 @@ public sealed class Board
     public Dictionary<string, string> Names { get; set; } = new(StringComparer.OrdinalIgnoreCase); // names of Store apps
     public HashSet<string> Installed { get; set; } = new(StringComparer.OrdinalIgnoreCase); // app ids already known
 
+    public int Page { get; set; } // the page on screen
+
+    /// <summary>How many pages there are: up to the last one with something on it, or the one shown.</summary>
+    [System.Text.Json.Serialization.JsonIgnore] public int Pages => Math.Max(Page, Tiles.Count == 0 ? 0 : Tiles.Max(t => t.Page)) + 1;
+
+    public const int MostPages = 12;
+
+    /// <summary>Drops pages with nothing on them, keeping the person on the page they were looking at.</summary>
+    public bool Compact()
+    {
+        var used = Tiles.Select(t => t.Page).Distinct().OrderBy(p => p).ToList();
+        var shown = Math.Max(0, used.Count(p => p <= Page) - 1);
+        var changed = shown != Page;
+        foreach (var t in Tiles)
+        {
+            var at = used.IndexOf(t.Page);
+            changed |= at != t.Page;
+            t.Page = at;
+        }
+        Page = shown;
+        return changed;
+    }
+
     [System.Text.Json.Serialization.JsonIgnore] public int Columns = 12;
     [System.Text.Json.Serialization.JsonIgnore] public int Rows = 8;
 
     public bool Free(Tile tile, int x, int y, int w, int h) =>
         x >= 0 && y >= 0 && x + w <= Columns && y + h <= Rows &&
-        !Tiles.Any(o => o != tile && x < o.X + o.W && o.X < x + w && y < o.Y + o.H && o.Y < y + h);
+        !Tiles.Any(o => o != tile && o.Page == tile.Page && x < o.X + o.W && o.X < x + w && y < o.Y + o.H && o.Y < y + h);
 
     public (int X, int Y)? Nearest(Tile tile, double fx, double fy)
     {
@@ -50,10 +74,16 @@ public sealed class Board
         return best;
     }
 
+    /// <summary>Places a tile on its page, or on the next one with room, so tiles never stack.</summary>
     public Tile Put(Tile tile, double fx, double fy)
     {
-        var at = Nearest(tile, fx, fy) ?? (0, 0);
-        (tile.X, tile.Y) = at;
+        var at = Nearest(tile, fx, fy);
+        for (var page = tile.Page; at is null && page < tile.Page + MostPages; page++)
+        {
+            tile.Page = page;
+            at = Nearest(tile, fx, fy);
+        }
+        (tile.X, tile.Y) = at ?? (0, 0);
         Tiles.Add(tile);
         return tile;
     }
@@ -187,6 +217,7 @@ public sealed class Board
                 board.Seen = new HashSet<string>(board.Seen, StringComparer.OrdinalIgnoreCase);
                 board.Installed = new HashSet<string>(board.Installed, StringComparer.OrdinalIgnoreCase);
                 board.Names = new Dictionary<string, string>(board.Names, StringComparer.OrdinalIgnoreCase);
+                board.Uses = new Dictionary<string, int>(board.Uses, StringComparer.OrdinalIgnoreCase);
             }
             return board;
         }
@@ -198,6 +229,7 @@ public sealed class Board
     }
 
     public bool Hinted { get; set; } // told once how to start editing
+    public Dictionary<string, int> Uses { get; set; } = new(StringComparer.OrdinalIgnoreCase); // launches, to rank search
 
     /// <summary>What was there before a theme preview began; the file keeps this until "Keep".</summary>
     [System.Text.Json.Serialization.JsonIgnore] public (Theme Theme, List<Theme> Mine, bool[] Toggles)? Held;
