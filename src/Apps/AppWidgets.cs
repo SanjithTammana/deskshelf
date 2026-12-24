@@ -13,7 +13,12 @@ internal static partial class Widgets
     {
         var path = Option(t, "app", "");
         AppRef? app = null;
-        return Card(t, path, Board.Stem(path), 10, () => AppContent.Of(app ??= AppProbe.Resolve(path), DateTime.Now));
+        return Card(t, path, Board.Stem(path), 10, () => 
+        {
+            var found = app ?? AppProbe.Resolve(path);
+            if (Apps.Latest is not null) app = found;
+            return AppContent.Of(found, DateTime.Now);
+        });
     }
 
     private static FrameworkElement FeedWidget(Tile t)
@@ -27,9 +32,6 @@ internal static partial class Widgets
         var root = new DockPanel { Margin = new Thickness(t.W == 1 ? 7 : 12, t.W == 1 ? 7 : 9, t.W == 1 ? 7 : 12, 7), Background = Brushes.Transparent };
         var shown = "";
         var busy = false;
-        Tap? face = null;
-        root.MouseLeftButtonDown += (_, e) => e.Handled = face is not null;
-        root.MouseLeftButtonUp += (_, e) => { if (face is { } tap) { e.Handled = true; Do(tap); } };
 
         void Draw(Content? content)
         {
@@ -37,7 +39,9 @@ internal static partial class Widgets
             var now = content is null ? "-" : string.Join("|", content.Title, content.Value, content.Caption, content.Tap, string.Join(";", content.Rows));
             if (now == shown) return;
             shown = now;
-            face = content?.Tap;
+            // The board runs this when the tile is clicked without being dragged or held.
+            var face = content?.Tap;
+            root.Tag = face is null ? null : new Action(() => Do(face));
             root.Cursor = face is null ? null : Cursors.Hand;
             root.Children.Clear();
 
@@ -151,6 +155,7 @@ internal static partial class Widgets
 
     private static void Do(Tap tap)
     {
+        if (tap.Open is { } asked && !Opening.Allowed(asked, tap.With)) return;
         if (tap.Window != IntPtr.Zero) AppProbe.SwitchTo(tap.Window);
         else if (tap.App is { } app) Start(app);
         else if (tap.Open is { } target)

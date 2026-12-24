@@ -287,7 +287,7 @@ internal sealed partial class BoardWindow : Window
 
     private FrameworkElement Widget(Tile t)
     {
-        var key = (t.W, t.H, t.Kind + string.Join(";", t.Options.Select(o => o.Key + "=" + o.Value)), Look.Theme);
+        var key = (t.W, t.H, t.Kind + string.Join(";", t.Options.Select(o => o.Key + "=" + o.Value)) + string.Join(";", t.Blocks ?? new()), Look.Theme);
         if (_widgets.TryGetValue(t, out var kept) && kept.Key == key)
         {
             (kept.Element.Parent as Panel)?.Children.Remove(kept.Element);
@@ -614,6 +614,12 @@ internal sealed partial class BoardWindow : Window
     [System.Runtime.InteropServices.DllImport("dwmapi.dll")]
     private static extern int DwmSetWindowAttribute(IntPtr window, int attribute, ref int value, int size);
 
+    // What clicking a widget's background does, for widgets that have such a thing.
+    internal void Face(Tile t)
+    {
+        if (_widgets.TryGetValue(t, out var made) && made.Element.Tag is Action click) click();
+    }
+
     public void Release(Point at)
     {
         _hold.Stop();
@@ -630,8 +636,9 @@ internal sealed partial class BoardWindow : Window
         {
             if (resizing || _held || Editing) return;
             var apps = Present(t);
+            if (t.Kind != "apps") { Face(t); return; }
             if (app is not null) Launch(app);
-            else if (t.Kind == "apps" && apps.Count == 1) Launch(apps[0]);
+            else if (apps.Count == 1) Launch(apps[0]);
             else if (apps.Count > 1 && _open != t) { _restingAt = at; Expand(t); return; }
             // Launched from an open group: close it, and do not reopen under the same pointer.
             if (_open == t && (app is not null || apps.Count == 1)) { Collapse(); _disarmed = t; }

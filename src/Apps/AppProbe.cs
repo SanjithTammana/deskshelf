@@ -14,6 +14,46 @@ internal sealed record OpenWindow(IntPtr Handle, string Title, string? Exe, stri
 internal sealed record RecentItem(string Name, string Target);
 
 /// <summary>
+/// What a click on something another program listed may open. Those lists are written by other programs,
+/// so anything that would run rather than be read is refused, and so is anything that is not a web
+/// address or a full path (an option, or another kind of address).
+/// </summary>
+internal static class Opening
+{
+    private static readonly HashSet<string> Runs = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".exe", ".com", ".bat", ".cmd", ".ps1", ".psm1", ".vbs", ".vbe", ".wsf", ".wsh", ".ws", ".msi", ".msp", ".scr", ".pif",
+        ".cpl", ".hta", ".lnk", ".url", ".reg", ".jar", ".msc", ".inf", ".scf", ".appref-ms", ".application", ".settingcontent-ms",
+        ".diagcab", ".appinstaller", ".msix", ".msixbundle", ".appx", ".appxbundle", ".library-ms", ".search-ms", ".gadget", ".sct"
+    };
+
+    // Text to an editor, a program to Windows: these open only in an app that was named to take them.
+    private static readonly HashSet<string> Scripts = new(StringComparer.OrdinalIgnoreCase) { ".js", ".jse", ".py", ".pyw", ".rb", ".pl", ".sh", ".php", ".lua" };
+
+    private static readonly HashSet<string> Runners = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "explorer", "cmd", "powershell", "pwsh", "wt", "windowsterminal", "conhost", "python", "pythonw", "py", "wscript",
+        "cscript", "mshta", "node", "bash", "wsl", "java", "javaw", "ruby", "perl", "rundll32", "regsvr32", "msiexec"
+    };
+
+    public static bool Allowed(string target, string? with)
+    {
+        if (Uri.TryCreate(target, UriKind.Absolute, out var address) && (address.Scheme == Uri.UriSchemeHttp || address.Scheme == Uri.UriSchemeHttps)) return true;
+        try
+        {
+            if (!System.IO.Path.IsPathFullyQualified(target)) return false;
+            var full = System.IO.Path.GetFullPath(target); // drops the trailing dots and spaces Windows ignores
+            if (Directory.Exists(full)) return true;
+            var kind = System.IO.Path.GetExtension(full);
+            if (Runs.Contains(kind)) return false;
+            var editor = with is not null && !Runners.Contains(System.IO.Path.GetFileNameWithoutExtension(with));
+            return editor || !Scripts.Contains(kind);
+        }
+        catch (Exception e) when (e is ArgumentException or IOException or NotSupportedException) { return false; }
+    }
+}
+
+/// <summary>
 /// What Windows itself knows about any program: its open windows, and the recent items it lists on its
 /// taskbar button. Every app widget starts from this, so no app needs to be known in advance.
 /// </summary>
@@ -69,9 +109,12 @@ internal static class AppProbe
         try
         {
             dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("Shell.Application")!)!;
-            object? item = shell.NameSpace("shell:AppsFolder")?.ParseName(id);
+            object? folder = shell.NameSpace("shell:AppsFolder");
+            if (folder is null) return null;
+            object? item = ((dynamic)folder).ParseName(id);
             if (item is null) return null;
             object? target = ((dynamic)item).ExtendedProperty("System.Link.TargetParsingPath");
+            using var release = new Release(item, folder, (object)shell);
             return target is string path && path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? path : null;
         }
         catch (Exception e) { Log.Write($"app: {e.GetType().Name}"); return null; }
@@ -108,6 +151,7 @@ internal static class AppProbe
             if (lists.SetAppID(appId) != 0) return found;
             var array = typeof(IObjectArray).GUID;
             if (lists.GetList(0 /* recent */, (uint)most, ref array, out var items) != 0 || items is null) return found;
+            using var release = new Release(lists, items);
             items.GetCount(out var count);
             var unknown = new Guid("00000000-0000-0000-C000-000000000046");
             for (uint i = 0; i < count && found.Count < most; i++)
@@ -130,6 +174,17 @@ internal static class AppProbe
         if (item.GetDisplayName(kind, out var text) != 0) return null;
         try { return Marshal.PtrToStringUni(text); }
         finally { Marshal.FreeCoTaskMem(text); }
+    }
+
+    private readonly struct Release : IDisposable
+    {
+        private readonly object[] _held;
+        public Release(params object[] held) => _held = held;
+        public void Dispose()
+        {
+            foreach (var item in _held)
+                if (Marshal.IsComObject(item)) Marshal.ReleaseComObject(item);
+        }
     }
 
     // ---- one thread for the shell's own objects, which want a single-threaded apartment ----

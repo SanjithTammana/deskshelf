@@ -47,7 +47,9 @@ internal sealed record ClaudeToday(long Tokens, long Output, IReadOnlyList<Sessi
 /// <summary>Reads Claude Code's transcripts a piece at a time: only what was added since the last look.</summary>
 internal sealed class ClaudeReader
 {
-    private sealed class Seen { public long Offset; public string? Project; }
+    private sealed class Seen { public long Offset; public string? Project; public bool Skipping; }
+
+    internal const int LongestLine = 4 << 20; // a longer one (a picture, a huge result) is passed over
 
     private readonly Dictionary<string, Seen> _files = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _counted = new(StringComparer.Ordinal); // one reply is written over several lines
@@ -93,12 +95,19 @@ internal sealed class ClaudeReader
             {
                 if (chunk[i] != (byte)'\n') continue;
                 buffer.Write(chunk, from, i - from);
-                Line(buffer.GetBuffer().AsMemory(0, (int)buffer.Length), seen, today);
+                if (!seen.Skipping && buffer.Length <= LongestLine) Line(buffer.GetBuffer().AsMemory(0, (int)buffer.Length), seen, today);
+                seen.Skipping = false;
                 seen.Offset += buffer.Length + 1;
                 buffer.SetLength(0);
                 from = i + 1;
             }
             buffer.Write(chunk, from, got - from); // a line still being written is left for next time
+            if (seen.Skipping || buffer.Length > LongestLine)
+            {
+                seen.Skipping = true;
+                seen.Offset += buffer.Length;
+                buffer.SetLength(0);
+            }
         }
     }
 
@@ -211,7 +220,8 @@ internal static class JetBrainsReader
                     if ((string?)info.Attribute("hidden") == "true") continue;
                     string? Option(string option) => info.Elements("option").FirstOrDefault(o => (string?)o.Attribute("name") == option)?.Attribute("value")?.Value;
                     var path = key.Replace("$USER_HOME$", home).Replace('/', Path.DirectorySeparatorChar);
-                    if (path.Contains('$') || !(Directory.Exists(path) || File.Exists(path))) continue;
+                    // A share that cannot be reached would hold up every other widget while Windows looks for it.
+                    if (path.Contains('$') || path.StartsWith(@"\\", StringComparison.Ordinal) || !(Directory.Exists(path) || File.Exists(path))) continue;
                     long.TryParse(Option("activationTimestamp") ?? Option("projectOpenTimestamp"), out var stamp);
                     var opened = DateTimeOffset.FromUnixTimeMilliseconds(Math.Clamp(stamp, 0, 100_000_000_000_000)).LocalDateTime;
                     if (!latest.TryGetValue(path, out var known) || known.Opened < opened)

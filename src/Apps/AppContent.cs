@@ -3,15 +3,17 @@ namespace DeskShelf;
 /// <summary>What a click in a widget does. Nothing else can be done from one.</summary>
 internal sealed record Tap(string? Open = null, string? With = null, IntPtr Window = default, string? App = null);
 
-internal sealed record Item(string Label, string Value = "", double? Progress = null, bool Live = false, Tap? Tap = null);
+internal sealed record Item(string Label, string Value = "", double? Progress = null, bool Live = false, Tap? Tap = null, string Key = "");
 
 /// <summary>
 /// What one widget shows. Every app widget, whatever the app and whoever wrote its data, is one of these,
-/// drawn the same way at every size: a headline, then rows.
+/// drawn the same way at every size: a headline, then rows. The stats are single figures a person can put
+/// on a widget of their own, each found again by its key.
 /// </summary>
-internal sealed record Content(string Title, string Value = "", string Caption = "", IReadOnlyList<Item>? Items = null, Tap? Tap = null)
+internal sealed record Content(string Title, string Value = "", string Caption = "", IReadOnlyList<Item>? Items = null, Tap? Tap = null, IReadOnlyList<Item>? Stats = null)
 {
     public IReadOnlyList<Item> Rows => Items ?? Array.Empty<Item>();
+    public IReadOnlyList<Item> Figures => Stats ?? Array.Empty<Item>();
 }
 
 /// <summary>Something an app keeps that is worth more than its list of windows.</summary>
@@ -38,7 +40,7 @@ internal static class AppContent
         var rows = windows.Take(Most).Select(w => new Item(w.Title, Live: true, Tap: new Tap(Window: w.Handle))).ToList();
         if (app.AppId is { } id)
             rows.AddRange(AppProbe.Recent(id, Most - Math.Min(rows.Count, 6))
-                .Where(r => windows.All(w => !w.Title.StartsWith(r.Name, StringComparison.OrdinalIgnoreCase)))
+                .Where(r => windows.All(w => !w.Title.StartsWith(r.Name, StringComparison.OrdinalIgnoreCase)) && Opening.Allowed(r.Target, app.Exe))
                 .Select(r => new Item(r.Name, Tap: new Tap(Open: r.Target, With: app.Exe))));
         var basic = new Content(app.Name, "",
             windows.Count == 0 ? "not open" : $"{windows.Count} open",
@@ -85,7 +87,13 @@ internal sealed class ClaudeExtra : IExtra
         {
             Value = AppContent.Short(today.Tokens),
             Caption = busy > 0 ? $"tokens today · {busy} working" : "tokens today",
-            Items = sessions
+            Items = sessions,
+            Stats = new Item[]
+            {
+                new("tokens today", AppContent.Short(today.Tokens), Key: "tokens"),
+                new("written today", AppContent.Short(today.Output), Key: "output"),
+                new("working now", busy.ToString(), Key: "working")
+            }
         };
     }
 }
@@ -101,6 +109,8 @@ internal sealed class CodexExtra : IExtra
         if (CodexReader.Read(AppSources.CodexFolder, now) is not { } codex || (codex.First is null && codex.Second is null))
             return basic with { Value = "", Caption = "no usage figures yet" };
         var rows = new List<Item>();
+        var stats = new[] { (codex.First, "short"), (codex.Second, "week") }.Where(l => l.Item1 is not null)
+            .Select(l => new Item($"{Window(l.Item1!).ToLowerInvariant()} limit", $"{l.Item1!.Used:0}%", l.Item1.Used / 100, Key: l.Item2)).ToList();
         foreach (var limit in new[] { codex.First, codex.Second })
         {
             if (limit is null) continue;
@@ -113,7 +123,8 @@ internal sealed class CodexExtra : IExtra
         {
             Value = $"{first.Used:0}%",
             Caption = $"of the {Window(first).ToLowerInvariant()} limit" + (age == "now" ? "" : $" · {age} ago"),
-            Items = rows
+            Items = rows,
+            Stats = stats
         };
     }
 
@@ -136,13 +147,18 @@ internal sealed class JetBrainsExtra : IExtra
     public Content Add(AppRef app, Content basic, DateTime now)
     {
         var name = Product(app)!.Value.Name;
-        var projects = JetBrainsReader.Read(AppSources.JetBrainsFolder, AppSources.Home).Where(p => p.Product == name).Take(10).ToList();
+        var projects = JetBrainsReader.Read(AppSources.JetBrainsFolder, AppSources.Home).Where(p => p.Product == name && Opening.Allowed(p.Path, app.Exe)).Take(10).ToList();
         if (projects.Count == 0) return basic;
         var open = basic.Rows.Where(r => r.Live).ToList();
         // An open project is its window; the others are started in the IDE.
         var rows = projects.Select(p => open.FirstOrDefault(w => w.Label.StartsWith(p.Name + " ", StringComparison.OrdinalIgnoreCase) || w.Label.Equals(p.Name, StringComparison.OrdinalIgnoreCase)) is { } window
             ? new Item(p.Name, Live: true, Tap: window.Tap)
             : new Item(p.Name, AppContent.Ago(p.Opened, now), Tap: new Tap(Open: p.Path, With: app.Exe))).ToList();
-        return basic with { Items = rows.OrderByDescending(r => r.Live).ToList() };
+        var latest = rows[0];
+        return basic with
+        {
+            Items = rows.OrderByDescending(r => r.Live).ToList(),
+            Stats = new Item[] { new("latest project", latest.Label, Tap: latest.Tap, Key: "latest") }
+        };
     }
 }

@@ -65,6 +65,7 @@ internal sealed partial class BoardWindow
 
     private void Sheet(Func<(string, FrameworkElement, FrameworkElement?)> make, bool side = false)
     {
+        _asked++;
         Collapse();
         if (!side) CloseOverlay(); // moving on to another panel drops an unkept preview
         (_sheet, _side, _scroller, _spot, _scroll) = (make, side, null, null, 0);
@@ -73,8 +74,11 @@ internal sealed partial class BoardWindow
         if (!Simulating) Activate();
     }
 
+    private int _asked; // a panel opened or closed since a slower one was asked for wins over it
+
     public void CloseOverlay()
     {
+        _asked++;
         var was = Board.Held;
         if (was is { } held)
         {
@@ -174,16 +178,27 @@ internal sealed partial class BoardWindow
 
     // ---- widget gallery ----
 
-    public void ShowGallery() => Sheet(() =>
+    public void ShowGallery() => _ = OpenGallery();
+
+    // The apps are looked up first, away from the screen's thread, so nothing stutters while Windows answers.
+    internal async Task OpenGallery()
+    {
+        var mine = ++_asked;
+        var offered = new List<string>();
+        try { offered = await OfferedApps(16); }
+        catch (Exception e) { Log.Write($"gallery: {e.GetType().Name} {e.HResult:X8}"); }
+        if (mine == _asked) Sheet(() => Gallery(offered)); // unless something else was opened or closed meanwhile
+    }
+
+    private (string, FrameworkElement, FrameworkElement?) Gallery(List<string> offered)
     {
         var apps = new WrapPanel { Width = 4 * 208 };
-        var offered = OfferedApps(16);
         foreach (var path in offered.Take(4)) Card(apps, "app", Board.Stem(path), new() { ["app"] = path });
         foreach (var file in WidgetFile.Names())
             Card(apps, "feed", WidgetFile.Read(file, DateTime.Now)?.Title ?? Path.GetFileNameWithoutExtension(file), new() { ["file"] = file });
 
         var own = new WrapPanel { Width = 4 * 208 };
-        foreach (var kind in Widgets.All.Where(k => k.Id is not ("app" or "feed"))) Card(own, kind.Id, kind.Title, new());
+        foreach (var kind in Widgets.All.Where(k => k.Id is not ("app" or "feed" or "custom"))) Card(own, kind.Id, kind.Title, new());
 
         // The other apps take a line each rather than a whole preview, so the gallery stays short.
         var more = new WrapPanel { Width = 4 * 208, Margin = new Thickness(0, 0, 0, 16) };
@@ -204,7 +219,14 @@ internal sealed partial class BoardWindow
         }
         Chip(Look.Text("Another app…", 10), () => ShowApps(AddAppWidget, "Choose an app"));
 
+        var make = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 14) };
+        make.Children.Add(Look.Button("+  Build your own", () => BuildWidget(), filled: true, radius: 14));
+        var ask = Look.Button("Have your AI assistant make one", CopyAssistantRequest, radius: 14);
+        ask.Margin = new Thickness(8, 0, 0, 0);
+        make.Children.Add(ask);
+
         var body = new StackPanel();
+        body.Children.Add(make);
         void Section(string title, FrameworkElement content)
         {
             var label = Look.Label(title, 10);
@@ -212,11 +234,11 @@ internal sealed partial class BoardWindow
             body.Children.Add(label);
             body.Children.Add(content);
         }
-        Section("Your apps", apps);
+        if (apps.Children.Count > 0) Section("Your apps", apps);
         body.Children.Add(more);
         Section("On your desktop", own);
         return ("Add a widget", body, null);
-    });
+    }
 
     private void Card(Panel cards, string id, string title, Dictionary<string, string> options)
     {
@@ -243,26 +265,30 @@ internal sealed partial class BoardWindow
         cards.Children.Add(card);
     }
 
-    // The apps offered without asking: those with more to show, then the ones already on a screen.
-    internal List<string> OfferedApps(int most)
+    // The apps offered without asking: those with more to show, then ones on a screen that have something in them.
+    internal Task<List<string>> OfferedApps(int most)
     {
-        var installed = Apps.Latest ?? new();
-        var extra = installed.Where(a => AppContent.HasExtra(new AppRef(Board.StorePrefix + a.Id, a.Name, a.Id, AppProbe.ExeOf(a.Id))))
-            .OrderBy(a => a.Name, StringComparer.CurrentCultureIgnoreCase).Select(a => (Path: Board.StorePrefix + a.Id, a.Name)).ToList();
-        foreach (var (path, name) in extra) Board.Names.TryAdd(path, name);
-        // Of those on a screen, ones with a window or a recent item go first: their widgets have something in them.
-        var windows = AppProbe.Windows();
-        var mine = Board.Root.AllTiles.SelectMany(t => t.Apps).Where(Board.Exists).Distinct(StringComparer.OrdinalIgnoreCase).Take(30)
-            .OrderBy(path =>
+        // What to look at is gathered here; the looking is done on the apps' own thread.
+        var installed = (Apps.Latest ?? new()).OrderBy(a => a.Name, StringComparer.CurrentCultureIgnoreCase)
+            .Select(a => (Path: Board.StorePrefix + a.Id, a.Name, a.Id)).ToList();
+        foreach (var (path, name, _) in installed) Board.Names.TryAdd(path, name);
+        var mine = Board.Root.AllTiles.SelectMany(t => t.Apps).Where(Board.Exists).Distinct(StringComparer.OrdinalIgnoreCase).Take(30).ToList();
+        return AppProbe.Aside(() =>
+        {
+            var extra = installed.Where(a => AppContent.HasExtra(new AppRef(a.Path, a.Name, a.Id, AppProbe.ExeOf(a.Id)))).Select(a => a.Path).ToList();
+            var windows = AppProbe.Windows();
+            var busy = mine.Where(path =>
             {
+                // A widget for an app with no window and no recent item would only be its icon again.
                 var app = AppProbe.Resolve(path);
-                return windows.Any(w => AppProbe.Owns(app, w)) || (app.AppId is { } id && AppProbe.Recent(id, 1).Count > 0) ? 0 : 1;
-            }).ToList();
-        var found = new List<string>();
-        var names = new HashSet<string>(StringComparer.CurrentCultureIgnoreCase);
-        foreach (var path in extra.Select(e => e.Path).Concat(mine))
-            if (found.Count < most && names.Add(Board.Stem(path))) found.Add(path);
-        return found;
+                return windows.Any(w => AppProbe.Owns(app, w)) || (app.AppId is { } id && AppProbe.Recent(id, 1).Count > 0);
+            });
+            var found = new List<string>();
+            var names = new HashSet<string>(StringComparer.CurrentCultureIgnoreCase);
+            foreach (var path in extra.Concat(busy))
+                if (found.Count < most && names.Add(Board.Stem(path))) found.Add(path);
+            return found;
+        });
     }
 
     public void AddAppWidget(string path, string? name)
@@ -271,9 +297,9 @@ internal sealed partial class BoardWindow
         AddWidget("app", 2, 2, new() { ["app"] = path });
     }
 
-    public void AddWidget(string kind, int w, int h, Dictionary<string, string>? options = null)
+    public void AddWidget(string kind, int w, int h, Dictionary<string, string>? options = null, List<Block>? blocks = null)
     {
-        var tile = new Tile { Kind = kind, W = w, H = h, Page = Board.Page, Options = new(options ?? new()) };
+        var tile = new Tile { Kind = kind, W = w, H = h, Page = Board.Page, Options = new(options ?? new()), Blocks = blocks };
         if (Board.Nearest(tile, (Board.Columns - w) / 2.0, 0) is null) { CloseOverlay(); Notify("No room for that size on this page. Add a page, or shrink something."); return; }
         CloseOverlay();
         Board.Put(tile, (Board.Columns - w) / 2.0, 0);

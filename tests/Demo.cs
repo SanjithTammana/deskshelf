@@ -63,7 +63,7 @@ internal static class Demo
         var notepad = Find("Notepad");
         AppProbe.Windows = () => new() { new((IntPtr)1, "shopping list.txt - Notepad", null, notepad?[Board.StorePrefix.Length..]) };
         AppProbe.Recent = (id, most) => notepad is not null && id == notepad[Board.StorePrefix.Length..]
-            ? new() { new("packing.txt", "x"), new("meeting notes.txt", "x"), new("recipes.txt", "x"), new("ideas.txt", "x") } : new();
+            ? new[] { "packing.txt", "meeting notes.txt", "recipes.txt", "ideas.txt" }.Select(f => new RecentItem(f, Path.Combine(data, "documents", f))).ToList() : new();
         string Program(string name)
         {
             var file = Path.Combine(data, name + ".exe");
@@ -98,8 +98,16 @@ internal static class Demo
         Add(new Tile { Kind = "app", W = 3, H = 3, Page = page, Options = { ["app"] = Program("Claude") } }, 3, 0);
         Add(new Tile { Kind = "app", W = 3, H = 2, Page = page, Options = { ["app"] = Program("Codex") } }, 6, 0);
         Add(new Tile { Kind = "feed", W = 3, H = 2, Page = page, Options = { ["file"] = "build.json" } }, 6, 2);
-        var calculator = Find("Calculator");
-        if (calculator is not null) Add(new Tile { Kind = "app", W = 2, H = 2, Page = page, Options = { ["app"] = calculator } }, 9, 0);
+        var mine = new Tile
+        {
+            Kind = "custom", W = 2, H = 2, Page = page, Blocks = new()
+            {
+                new() { Source = Sources.System, Piece = "stat:cpu", W = 2, H = 2 }, new() { Source = Sources.System, Piece = "stat:memory", X = 2, W = 2, H = 2 },
+                new() { Source = Sources.App + Program("Codex"), Piece = "stat:week", Y = 2, W = 2, H = 2 },
+                new() { Source = Sources.Button, Piece = Sources.Button, Text = "Docs", Target = "https://example.com", X = 2, Y = 2, W = 2, H = 2 }
+            }
+        };
+        Add(mine, 9, 0);
         if (notepad is not null) Add(new Tile { Kind = "app", W = 2, H = 1, Page = page, Options = { ["app"] = notepad } }, 9, 2);
         window.SetCity(weather, new Widgets.Place("Lisbon", "Portugal", 38.72, -9.14));
         window.Rebuild();
@@ -110,6 +118,11 @@ internal static class Demo
         window.Rebuild();
         await Task.Delay(2500);
         Picture(window.Surface, Path.Combine(output, "widgets.png"));
+        window.BuildWidget(mine);
+        await window.Pick(Sources.System);
+        await Task.Delay(2500);
+        Picture(window.Surface, Path.Combine(output, "builder.png"));
+        window.CloseOverlay();
         window.Board.Page = 0;
         window.Rebuild();
         await Task.Delay(1000);

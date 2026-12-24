@@ -319,7 +319,7 @@ internal static class Match
         {
             var (target, arguments, icon) = ReadLink(link);
             if (!target.Equals(Environment.ProcessPath, StringComparison.OrdinalIgnoreCase)) continue;
-            var (key, apps) = arguments.StartsWith("--group ") && board.Tiles.FirstOrDefault(x => x.Id == arguments[8..]) is { } tile
+            var (key, apps) = arguments.StartsWith("--group ") && board.AllTiles.FirstOrDefault(x => x.Id == arguments[8..]) is { } tile
                 ? (tile.Id, tile.Apps.Where(Board.Exists).ToList())
                 : arguments.StartsWith("--open ") && Pins.Unquote(arguments[7..]) is var path && Board.Exists(path)
                     ? ("a" + Hash(path.ToLowerInvariant()), new List<string> { path })

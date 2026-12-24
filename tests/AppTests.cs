@@ -20,11 +20,14 @@ internal static class FakeApps
         string Reply(string id, DateTime at, long input, long output, string cwd) =>
             $"{{\"cwd\":{System.Text.Json.JsonSerializer.Serialize(cwd)},\"timestamp\":\"{Stamp(at)}\",\"message\":{{\"id\":\"{id}\",\"usage\":{{\"input_tokens\":{input},\"output_tokens\":{output},\"cache_creation_input_tokens\":1000,\"cache_read_input_tokens\":999999}}}}}}\n";
 
+        var order = 4;
         foreach (var (name, minutes, input) in new[] { ("weather-app", 0, 800_000L), ("notes-site", 40, 350_000L), ("game-jam", 190, 90_000L) })
         {
             var folder = Directory.CreateDirectory(Path.Combine(AppSources.ClaudeFolder, "C--code-" + name)).FullName;
             var file = Path.Combine(folder, "session.jsonl");
-            var when = now.AddMinutes(-minutes) < now.Date ? now : now.AddMinutes(-minutes);
+            // Kept in order, and in today, even just after midnight.
+            var earliest = now.Date.AddSeconds(--order);
+            var when = now.AddMinutes(-minutes) < earliest ? earliest : now.AddMinutes(-minutes);
             File.WriteAllText(file, Reply(name + "-1", when, input, 2000, @"C:\code\" + name));
             File.SetLastWriteTime(file, when);
         }
@@ -56,7 +59,79 @@ internal static class FakeApps
 
 internal static class AppTests
 {
-    public static void Run(Action<bool, string> check, string output)
+    private static async Task Builder(Action<bool, string> check, BoardWindow window, string editor, string output)
+    {
+        var now = DateTime.Now;
+        var app = Sources.App + editor;
+        var system = Sources.Read(Sources.System, now)!;
+        check(new[] { "time", "cpu", "memory", "uptime" }.All(k => system.Figures.Any(f => f.Key == k)) && Sources.Read("nothing", now) is null,
+            "this computer offers its figures one by one");
+        var pieces = Sources.Pieces(app, Sources.Read(app, now)).Select(p => p.Id).ToList();
+        check(new[] { "stat:windows", "list", "open" }.All(pieces.Contains), "any app offers its window count, its list and a button");
+        var codex = Sources.Pieces(Sources.App + "ChatGPT.exe", AppContent.Of(new AppRef("o", "ChatGPT", "OpenAI.Codex_abc!App", null), now)).Select(p => p.Id).ToList();
+        check(new[] { "headline", "stat:short", "stat:week", "list" }.All(codex.Contains), "an app with more to say offers more pieces");
+        var file = Sources.File + "build.json";
+        FakeApps.Feed("build.json", "{ \"title\": \"Build\", \"rows\": [ { \"label\": \"tests\", \"value\": \"209\" } ] }");
+        check(Sources.Pieces(file, Sources.Read(file, now)).Any(p => p.Id == "stat:tests"), "a widget file's rows can each be placed");
+
+        window.BuildWidget();
+        await window.Pick(Sources.System);
+        var first = window.AddBlock(Sources.System, "stat:memory", 2, 2)!;
+        var second = window.AddBlock(Sources.System, "stat:cpu", 2, 2)!;
+        check(first is { X: 0, Y: 0 } && second is { X: 2, Y: 0 }, "pieces go into the first free space");
+        check(!window.Reshape(second, 1, 0, 2, 2) && !window.Reshape(second, 3, 0, 2, 2) && !window.Reshape(second, 2, 0, 2, 5)
+            && window.Reshape(second, 0, 2, 4, 2) && second is { X: 0, Y: 2, W: 4 }, "a piece moves and grows only into free space on the widget");
+        var third = window.AddBlock(Sources.Button, Sources.Button, 2, 2, "Notes", "https://example.com")!;
+        check(third is { X: 2, Y: 0 } && window.AddBlock(Sources.Text, Sources.Text, 4, 1, "full") is null, "a full widget takes no more");
+        window.RemoveBlock(third);
+        var fourth = window.AddBlock(Sources.Text, Sources.Text, 4, 2, "hello")!;
+        check(fourth is { X: 2, Y: 0, W: 2, H: 2 }, "a piece too big for the gap is made smaller");
+        window.Resize(2, 1);
+        check(window.Drafting!.Blocks!.All(b => b.X + b.W <= 4 && b.Y + b.H <= 2) && window.Drafting.Blocks.Count == 2, "a smaller widget keeps what still fits");
+        window.Resize(2, 2);
+        var before = window.Board.Tiles.Count;
+        window.SaveWidget();
+        var made = window.Board.Tiles.Last();
+        check(window.Board.Tiles.Count == before + 1 && made is { Kind: "custom", W: 2, H: 2 } && made.Blocks!.Count == 2, "saving puts the widget on the screen");
+
+        window.Board.Save(Path.Combine(output, "custom.json"));
+        var loaded = Board.Load(Path.Combine(output, "custom.json"))!.Tiles.Single(t => t.Kind == "custom");
+        check(loaded.Blocks!.Select(b => b.ToString()).SequenceEqual(made.Blocks!.Select(b => b.ToString())), "a built widget survives a restart");
+
+        window.BuildWidget(made);
+        window.RemoveBlock(window.Drafting!.Blocks![0]);
+        window.CloseOverlay();
+        check(made.Blocks!.Count == 2, "closing the builder leaves the widget as it was");
+        window.BuildWidget(made);
+        window.RemoveBlock(window.Drafting!.Blocks![0]);
+        window.SaveWidget();
+        check(made.Blocks!.Count == 1 && window.Board.Tiles.Count == before + 1, "editing changes the same widget");
+
+        var drawn = 0;
+        foreach (var (w, h) in Widgets.Find("custom")!.Sizes)
+        {
+            var tile = new Tile { Kind = "custom", W = w, H = h, Blocks = new()
+            {
+                new() { Source = Sources.System, Piece = "stat:memory", W = 2, H = 2 }, new() { Source = app, Piece = "list", X = 9, Y = 9, W = 9, H = 9 },
+                new() { Source = app, Piece = "open", W = 2, H = 1 }, new() { Source = file, Piece = "headline" }, new() { Source = "gone", Piece = "stat:x" }
+            } };
+            Widgets.Build(tile, () => { }).Measure(new System.Windows.Size(400, 400));
+            drawn++;
+        }
+        check(drawn == 7, "a built widget draws at every size, whatever it was told to hold");
+
+        var face = Widgets.Build(new Tile { Kind = "app", W = 2, H = 2, Options = { ["app"] = editor } }, () => { });
+        await Task.Delay(1500);
+        check(face.Tag is Action, "an app widget's face is clicked through its tile, so it can still be dragged");
+
+        var board = new Board();
+        board.Discover(new[] { ("Old", "old") });
+        board.Discover(new[] { ("Old", "old"), ("Fresh", "fresh") });
+        check(board.Newest.SequenceEqual(new[] { Board.StorePrefix + "fresh" }), "a newly installed app is remembered as new");
+        check(window.Board.Tiles.Count > 0 && BoardWindow.AssistantRequest.Contains(@"%LOCALAPPDATA%\DeskShelf\widgets"), "the request for an assistant names the widget folder");
+    }
+
+    public static async Task Run(Action<bool, string> check, string output)
     {
         var now = DateTime.Now;
         var root = Path.Combine(output, "apps");
@@ -74,6 +149,11 @@ internal static class AppTests
         check(reader.Read(AppSources.ClaudeFolder, now).Tokens == today.Tokens, "a reply counts once, and an unfinished line waits");
         File.AppendAllText(file, again.Replace("weather-app-1", "weather-app-2")[40..]);
         check(reader.Read(AppSources.ClaudeFolder, now).Tokens == today.Tokens + 803_000, "what is added later is counted when it is complete");
+        var held = reader.Read(AppSources.ClaudeFolder, now).Tokens;
+        File.AppendAllText(file, "{\"usage\":\"" + new string('x', ClaudeReader.LongestLine + 100));
+        check(reader.Read(AppSources.ClaudeFolder, now).Tokens == held, "a very long line being written is not held in memory");
+        File.AppendAllText(file, "\"}\n" + again.Replace("weather-app-1", "weather-app-3"));
+        check(reader.Read(AppSources.ClaudeFolder, now).Tokens == held + 803_000, "and what follows it is still counted");
         check(reader.Read(AppSources.ClaudeFolder, now.AddDays(1)).Tokens == 0, "a new day starts from nothing");
         File.AppendAllText(file, "not json \"usage\"\n{\"usage\":1}\n{\"message\":{\"usage\":\"x\"},\"usage\":[]}\n");
         check(new ClaudeReader().Read(AppSources.ClaudeFolder, now).Tokens > 0, "damaged lines are passed over");
@@ -159,16 +239,37 @@ internal static class AppTests
                 drawn++;
             }
         }
-        check(window.OfferedApps(16).Contains(editor), "apps on the screen are offered in the gallery");
-        window.ShowGallery();
+        var offered = await window.OfferedApps(16);
+        check(offered.Contains(editor), "apps on the screen with something to show are offered in the gallery");
+        var icons = (AppProbe.Windows, AppProbe.Recent);
+        (AppProbe.Windows, AppProbe.Recent) = (() => new(), (_, _) => new());
+        check(!(await window.OfferedApps(16)).Contains(editor), "an app with nothing to show is not offered");
+        (AppProbe.Windows, AppProbe.Recent) = icons;
+        await window.OpenGallery();
         check(drawn == 12 && window.PanelBounds.Width > 0, $"the gallery and every app widget size draw ({drawn})");
         window.CloseOverlay();
         var before = window.Board.Tiles.Count;
         window.AddAppWidget(editor, null);
         check(window.Board.Tiles.Count == before + 1 && window.Board.Tiles.Last() is { Kind: "app", W: 2, H: 2 }, "an app's widget is added from its icon");
+        await Builder(check, window, editor, output);
         window.Retire();
         (AppProbe.Windows, AppProbe.Recent) = (fakeWindows, fakeRecent);
-        check(AppProbe.Aside(() => FakeApps.RealRecent("Microsoft.Windows.Explorer", 5)).GetAwaiter().GetResult().Count <= 5 && FakeApps.RealWindows().All(w => w.Handle != IntPtr.Zero),
-            "Windows' own lists of recent items and open windows can be read");
+        var log = Path.Combine(Paths.Data, "deskshelf.log");
+        int Failures() => File.Exists(log) ? File.ReadAllText(log).Split("recent items:").Length : 1;
+        var failures = Failures();
+        var real = AppProbe.Aside(() => FakeApps.RealRecent("Microsoft.Windows.Explorer", 5)).GetAwaiter().GetResult();
+        FakeApps.RealWindows();
+        check(real.Count <= 5 && Failures() == failures,
+            $"asking Windows for recent items and open windows raises no error ({real.Count} recent)");
+
+        // ---- what a click may open ----
+        var folder = AppSources.Home;
+        var ide2 = Path.Combine(root, "pycharm64.exe");
+        check(Opening.Allowed("https://example.com", null) && Opening.Allowed(folder, null) && Opening.Allowed(Path.Combine(folder, "notes.txt"), null)
+            && Opening.Allowed(Path.Combine(folder, "main.py"), ide2), "documents, folders and web addresses open, and code opens in its editor");
+        check(new[] { "a.exe", "a.bat", "a.lnk", "a.ps1", "a.exe.", "a.exe " }.All(n => !Opening.Allowed(Path.Combine(folder, n), null) && !Opening.Allowed(Path.Combine(folder, n), ide2))
+            && !Opening.Allowed(Path.Combine(folder, "main.py"), null) && !Opening.Allowed(Path.Combine(folder, "a.js"), @"C:\Windows\explorer.exe")
+            && !Opening.Allowed("-settings", ide2) && !Opening.Allowed("ms-settings:display", null) && !Opening.Allowed("file.txt", null)
+            && !Opening.Allowed("::{20D04FE0-3AEA-1069-A2D8-08002B30309D}", null), "programs, scripts, options and other addresses are refused");
     }
 }

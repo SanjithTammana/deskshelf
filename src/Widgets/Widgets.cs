@@ -28,7 +28,8 @@ internal static partial class Widgets
         new("agenda", "Agenda", new[] { (2, 1), (2, 2), (3, 3), (4, 2) }, 1),
         // One for any program on the computer, and one for any program that writes a widget file.
         new("app", "App", AppSizes, 2),
-        new("feed", "Widget file", AppSizes, 2)
+        new("feed", "Widget file", AppSizes, 2),
+        new("custom", "My widget", new[] { (1, 1), (2, 1), (2, 2), (3, 2), (3, 3), (4, 2), (4, 4) }, 2)
     };
 
     public static Kind? Find(string id) => All.FirstOrDefault(k => k.Id == id);
@@ -47,6 +48,7 @@ internal static partial class Widgets
         "weather" => Weather(t, setUp),
         "agenda" => Agenda(t, setUp),
         "app" => AppWidget(t),
+        "custom" => CustomWidget(t),
         "feed" => FeedWidget(t),
         _ => new Grid()
     };

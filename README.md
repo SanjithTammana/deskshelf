@@ -48,7 +48,7 @@ If another program already uses `Ctrl+Alt+Space`, DeskShelf takes `Alt+Shift+Spa
 
 ![App widgets](docs/widgets.png)
 
-Every program can have a widget, in the same card at every size. Add one from **Add widget**, or by right-clicking an app.
+Every program can have a widget, in the same card at every size. Add one from **Add widget**, or by right-clicking an app. The gallery offers the apps that have something to show.
 
 | The widget shows | Where it comes from | Which apps |
 |---|---|---|
@@ -59,6 +59,22 @@ Every program can have a widget, in the same card at every size. Add one from **
 | Whatever you like | [A small JSON file](docs/widgets.md) | Any program or script |
 
 This is the idea behind iOS and Android widgets (the app supplies the content, the system draws it), adapted to Windows, where apps do not publish widgets to the desktop. The built-in Widgets board is separate and accepts only its own packaged providers.
+
+## Build your own
+
+![The widget builder](docs/builder.png)
+
+**Add widget → Build your own** gives a blank grid at the size you pick. Choose a source and click a piece to place it; drag to move it, drag its corner to resize it.
+
+| Source | Pieces |
+|---|---|
+| This computer | Time, date, processor, memory, disk, battery, network, uptime |
+| Any installed app, new ones listed first | Windows open, memory in use, windows and recent files, open button |
+| Claude, Codex, JetBrains | Also tokens today, sessions working, plan limits, latest project |
+| [A widget file](docs/widgets.md) | Its figure and each of its rows |
+| Yours | A button that opens a site, file or program; your own words |
+
+**Have your AI assistant make one** copies instructions you can paste into Claude, Codex or another assistant on your computer. It writes a widget file, which then appears in the gallery and the builder. DeskShelf has no account or AI connection of its own, and only draws the data.
 
 ## Screens
 
@@ -89,7 +105,7 @@ Built-in themes, or your own colours, background and glass. Icons are redrawn in
 ## What it touches
 
 - **Network:** only for widgets you set up. Weather sends the chosen city's position to Open-Meteo (and what you type, while picking it); the agenda fetches your calendar link. No telemetry, no accounts, no update checks.
-- **Your apps' data:** app widgets read window titles, Windows' recent lists, and the local files named above, only to draw them. They take numbers, times and names from Claude and Codex files, never what was said. Nothing is stored or sent.
+- **Your apps' data:** app widgets read window titles, Windows' recent lists, and the local files named above, only to draw them. Clicking a recent item opens documents, folders and web addresses, never programs or scripts. They take numbers, times and names from Claude and Codex files, never what was said. Nothing is stored or sent.
 - **Calendar link:** stored encrypted for your Windows account, and never logged.
 - **Files:** the program is in `%LOCALAPPDATA%\Programs\DeskShelf`; your layout, themes and the originals of anything changed are in `%LOCALAPPDATA%\DeskShelf`.
 - **Registry:** an entry so Windows lists it as installed, plus the appearance settings if you use *Make Windows match*. No services or scheduled tasks.
@@ -131,7 +147,7 @@ Start-Process selftest/next/DeskShelf.exe -ArgumentList '--selftest', "`"$PWD/se
 | `src/Board` | The desktop: tiles, gestures, folders, pages, panels |
 | `src/Look` | Themes, icons, wallpaper |
 | `src/Widgets` | One file per widget, the calendar reader, the only network code |
-| `src/Apps` | App widgets: what each app can show, and the one card that draws it |
+| `src/Apps` | App widgets and builder sources: what each app can show |
 | `src/Search` | Ranking and the search box |
 | `src/Windows` | Shortcuts, taskbar, Windows settings |
 | `tests` | Self test and the pictures above |
