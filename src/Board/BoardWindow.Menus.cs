@@ -133,6 +133,7 @@ internal sealed partial class BoardWindow
             if (t.Kind == "weather") Item("Choose city…", () => ChooseCity(t));
             if (t.Kind == "agenda") Item("Calendar…", () => ChooseCalendar(t));
             if (t.Kind == "bluetooth") Item("Add or remove devices…", ShowDevices);
+            foreach (var (text, run) in Widgets.Menu(t, () => { Rebuild(); Changed(); })) Item(text, run);
             Item("Remove widget", () => { Board.Tiles.Remove(t); Rebuild(); Changed(); });
         }
 

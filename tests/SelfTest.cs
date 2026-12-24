@@ -539,6 +539,9 @@ internal static class SelfTest
                 await AppTests.Run(Check, output);
                 await StressTests.Run(Check, output, shortcuts[0]);
                 await BreakTests.Run(Check, output, shortcuts);
+                await ControlsTests.Run(Check, output);
+                await FilesTests.Run(Check, output);
+                await FocusTests.Run(Check, output);
 
                 // while the person works: nothing of the test is on screen, and an app is never covered
                 var shown = Application.Current.Windows.OfType<Window>().Select(w => new System.Windows.Interop.WindowInteropHelper(w).Handle).Where(h => h != IntPtr.Zero).ToList();

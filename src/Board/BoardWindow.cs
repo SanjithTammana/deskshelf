@@ -72,8 +72,8 @@ internal sealed partial class BoardWindow : Window
 
         Content = _canvas;
         AllowDrop = true;
-        DragOver += (_, e) => { e.Effects = e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Link | DragDropEffects.Copy : DragDropEffects.None; e.Handled = true; };
-        Drop += (_, e) => { if (e.Data.GetData(DataFormats.FileDrop) is string[] files) AddFiles(files, e.GetPosition(_canvas)); };
+        DragOver += (_, e) => { e.Effects = e.Data.GetDataPresent(DataFormats.FileDrop) && !e.Data.GetDataPresent(Widgets.OwnDrag) ? DragDropEffects.Link | DragDropEffects.Copy : DragDropEffects.None; e.Handled = true; };
+        Drop += (_, e) => { if (!e.Data.GetDataPresent(Widgets.OwnDrag) && e.Data.GetData(DataFormats.FileDrop) is string[] files) AddFiles(files, e.GetPosition(_canvas)); };
 
         _dwell.Tick += (_, _) => { _dwell.Stop(); if (_dwellOn is not null && _tile is null && !Editing) Expand(_dwellOn); };
         _leave.Tick += (_, _) => { _leave.Stop(); if (!StillInUse()) Collapse(); };
@@ -339,7 +339,7 @@ internal sealed partial class BoardWindow : Window
     private FrameworkElement Widget(Tile t)
     {
         // What is typed into a note is already in its box: it must not bring a new box mid-word.
-        var key = (t.W, t.H, t.Kind + string.Join(";", t.Options.Where(o => t.Kind != "notes" || o.Key != "text").Select(o => o.Key + "=" + o.Value)) + string.Join(";", t.Blocks ?? new()), Look.Theme);
+        var key = (t.W, t.H, t.Kind + string.Join(";", t.Options.Where(o => !o.Key.StartsWith('_') && (t.Kind != "notes" || o.Key != "text")).Select(o => o.Key + "=" + o.Value)) + string.Join(";", t.Blocks ?? new()), Look.Theme);
         if (_widgets.TryGetValue(t, out var kept) && kept.Key == key)
         {
             (kept.Element.Parent as Panel)?.Children.Remove(kept.Element);
