@@ -1,14 +1,11 @@
-using static DeskShelf.Native;
-using System.Diagnostics;
 using System.Globalization;
 using System.Net.NetworkInformation;
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Controls.Primitives;
 using System.Windows.Media;
 using System.Windows.Shapes;
 using System.Windows.Threading;
-using Windows.Media.Control;
+using static DeskShelf.Native;
 
 namespace DeskShelf;
 
@@ -38,10 +35,10 @@ internal static partial class Widgets
         "clock" => Clock(t),
         "system" => SystemStats(t),
         "tasks" => Tasks(t, changed),
-        "battery" => Battery(t),
-        "calendar" => Calendar(t),
+        "battery" => Battery(),
+        "calendar" => Calendar(),
         "notes" => Notes(t, changed),
-        "media" => Media(t),
+        "media" => Media(),
         "weather" => Weather(t, setUp),
         "agenda" => Agenda(t, setUp),
         _ => new Grid()

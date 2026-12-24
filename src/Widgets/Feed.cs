@@ -41,13 +41,13 @@ internal static class Feed
         var key = address.AbsoluteUri;
         if (!Kept.TryGetValue(key, out var entry)) Kept[key] = entry = new Entry();
         var wait = entry.Failed ? TimeSpan.FromMinutes(1) : fresh; // try again soon after a failure
-        if (entry.Task is null || (entry.Task.IsCompleted && DateTime.UtcNow - entry.At >= wait))
-        {
-            entry.At = DateTime.UtcNow;
-            entry.Task = Fetch(address);
-        }
         try
         {
+            if (entry.Task is null || (entry.Task.IsCompleted && DateTime.UtcNow - entry.At >= wait))
+            {
+                entry.At = DateTime.UtcNow;
+                entry.Task = Fetch(address);
+            }
             entry.Good = await entry.Task;
             entry.Failed = false;
         }

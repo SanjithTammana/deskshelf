@@ -1,6 +1,5 @@
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Media;
 using Windows.Media.Control;
 
 namespace DeskShelf;
@@ -9,7 +8,7 @@ internal static partial class Widgets
 {
     // ---- now playing ----
 
-    private static FrameworkElement Media(Tile t)
+    private static FrameworkElement Media()
     {
         var root = new StackPanel { Margin = new Thickness(12, 8, 12, 8), VerticalAlignment = VerticalAlignment.Center };
         var title = Look.Text("Nothing playing", 11);

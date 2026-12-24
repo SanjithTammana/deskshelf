@@ -222,10 +222,10 @@ internal sealed partial class BoardWindow
         };
         var results = new StackPanel();
         var size = (int)Math.Round(20 * Icons.Scale);
-        var search_ = 0;
+        var round = 0; // a newer search makes an older one stop
         void Fill()
         {
-            var mine = ++search_;
+            var mine = ++round;
             results.Children.Clear();
             var found = all.Where(a => a.Name.Contains(search.Text, StringComparison.CurrentCultureIgnoreCase)).Take(search.Text.Length == 0 ? 200 : 60).ToList();
             var pictures = new Dictionary<string, Image>();
@@ -234,7 +234,7 @@ internal sealed partial class BoardWindow
             // The rows on screen first, the rest a handful at a time between other work.
             void Rows()
             {
-                if (mine != search_) return;
+                if (mine != round) return;
                 for (var n = 0; n < 12 && next < found.Count; n++, next++)
                 {
                     var (name, id) = found[next];
@@ -256,7 +256,7 @@ internal sealed partial class BoardWindow
             {
                 foreach (var (_, id) in found)
                 {
-                    if (mine != search_) return;
+                    if (mine != round) return;
                     try
                     {
                         var source = Icons.Get(Board.StorePrefix + id, mono, size, keep: false);

@@ -1,9 +1,8 @@
 using System.Diagnostics;
+using System.Net.NetworkInformation;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Media;
-using System.Net.NetworkInformation;
 using System.Windows.Controls.Primitives;
 using System.Windows.Shapes;
 

@@ -214,6 +214,7 @@ public sealed class Board
             var board = JsonSerializer.Deserialize<Board>(File.ReadAllText(file), Json);
             if (board is not null)
             {
+                board.Repair();
                 board.Seen = new HashSet<string>(board.Seen, StringComparer.OrdinalIgnoreCase);
                 board.Installed = new HashSet<string>(board.Installed, StringComparer.OrdinalIgnoreCase);
                 board.Names = new Dictionary<string, string>(board.Names, StringComparer.OrdinalIgnoreCase);
@@ -242,6 +243,35 @@ public sealed class Board
         (Theme, MyThemes) = (was.Theme, was.Mine.ToList());
         var t = was.Toggles;
         (Match.Wallpaper, Match.HideIcons, Match.Colors, Match.TaskbarIcons, Match.TaskbarColor, Match.Startup) = (t[0], t[1], t[2], t[3], t[4], t[5]);
+    }
+
+    // Values no DeskShelf would write (hand edits, another version) are put back in range.
+    private void Repair()
+    {
+        Tiles ??= new();
+        Seen ??= new();
+        Installed ??= new();
+        Names ??= new();
+        Uses ??= new();
+        MyThemes ??= new();
+        MyThemes.RemoveAll(t => t is null);
+        Theme ??= new();
+        Match ??= new();
+        Tiles.RemoveAll(t => t is null);
+        foreach (var t in Tiles)
+        {
+            t.Id ??= Guid.NewGuid().ToString("N")[..8];
+            t.Kind ??= "apps";
+            t.Name ??= "";
+            t.Apps = (t.Apps ?? new()).Where(a => !string.IsNullOrWhiteSpace(a)).ToList();
+            t.Options ??= new();
+            (t.W, t.H) = (Math.Clamp(t.W, 1, 6), Math.Clamp(t.H, 1, 5));
+            (t.X, t.Y) = (Math.Clamp(t.X, 0, 200), Math.Clamp(t.Y, 0, 200));
+            t.Page = Math.Clamp(t.Page, 0, MostPages - 1);
+            if (t.Home is { Length: < 2 }) t.Home = null;
+        }
+        Tiles.RemoveAll(t => t.Kind == "apps" && t.Apps.Count == 0);
+        Page = Math.Clamp(Page, 0, Tiles.Count == 0 ? 0 : Tiles.Max(t => t.Page));
     }
 
     public void Save(string file)

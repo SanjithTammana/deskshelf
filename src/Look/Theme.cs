@@ -40,8 +40,8 @@ public sealed record Theme
 
     public static Color Parse(string hex)
     {
-        try { return (Color)ColorConverter.ConvertFromString(hex); }
-        catch (FormatException) { return Colors.Gray; }
+        try { return (Color)ColorConverter.ConvertFromString(hex ?? ""); }
+        catch (Exception e) when (e is FormatException or NotSupportedException or NullReferenceException or InvalidCastException) { return Colors.Gray; }
     }
 
     public static Theme[] Presets() => new[]

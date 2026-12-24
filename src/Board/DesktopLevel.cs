@@ -1,6 +1,6 @@
-using static DeskShelf.Native;
 using System.Runtime.InteropServices;
 using System.Windows.Threading;
+using static DeskShelf.Native;
 
 namespace DeskShelf;
 

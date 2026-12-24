@@ -3,7 +3,6 @@ using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
-using System.Windows.Media;
 
 namespace DeskShelf;
 
@@ -12,7 +11,7 @@ internal sealed class Flyout : Window
 {
     private bool _closing;
 
-    public static FrameworkElement Content_(Tile tile, bool mono, Action<string> open)
+    public static FrameworkElement Body(Tile tile, bool mono, Action<string> open)
     {
         var apps = tile.Apps.Where(Board.Exists).ToList();
         var columns = Math.Clamp((int)Math.Ceiling(Math.Sqrt(apps.Count)), 2, 4);
@@ -44,7 +43,7 @@ internal sealed class Flyout : Window
         Topmost = true;
         SizeToContent = SizeToContent.WidthAndHeight;
         Left = -10000; // placed once the size is known
-        Content = Content_(tile, mono, app =>
+        Content = Body(tile, mono, app =>
         {
             Dismiss();
             try { Process.Start(new ProcessStartInfo(app) { UseShellExecute = true }); }

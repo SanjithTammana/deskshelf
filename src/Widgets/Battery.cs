@@ -1,7 +1,6 @@
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Media;
 using System.Windows.Shapes;
 
 namespace DeskShelf;
@@ -10,7 +9,7 @@ internal static partial class Widgets
 {
     // ---- battery ----
 
-    private static FrameworkElement Battery(Tile t)
+    private static FrameworkElement Battery()
     {
         var box = new Viewbox { Margin = new Thickness(14) };
         Live(box, 20, () =>

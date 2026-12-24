@@ -1,7 +1,7 @@
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Media;
 using System.Windows.Controls.Primitives;
+using System.Windows.Media;
 using System.Windows.Shapes;
 
 namespace DeskShelf;
@@ -10,7 +10,7 @@ internal static partial class Widgets
 {
     // ---- calendar ----
 
-    private static FrameworkElement Calendar(Tile t)
+    private static FrameworkElement Calendar()
     {
         var root = new DockPanel { Margin = new Thickness(10, 8, 10, 8) };
         var head = new DockPanel();

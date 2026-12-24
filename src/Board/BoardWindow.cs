@@ -7,8 +7,6 @@ using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Threading;
 
-using Size_ = System.Windows.Size;
-
 namespace DeskShelf;
 
 /// <summary>
@@ -44,7 +42,7 @@ internal sealed partial class BoardWindow : Window
     private FrameworkElement? _carried;
 
     public Board Board { get; }
-    public bool Simulating; // tests replay gestures without launching anything or saving
+    public bool Simulating { get; set; } // tests replay gestures without launching anything or saving
     public bool Editing { get; private set; }
     public bool Previewing => Board.Held is not null;
     public Tile? Open => _open;
@@ -152,7 +150,7 @@ internal sealed partial class BoardWindow : Window
         _canvas.Children.Clear();
         _views.Clear();
         Look.Scene(Board);
-        var screen = new Size_(SystemParameters.PrimaryScreenWidth, SystemParameters.PrimaryScreenHeight);
+        var screen = new System.Windows.Size(SystemParameters.PrimaryScreenWidth, SystemParameters.PrimaryScreenHeight);
         _canvas.Background = new ImageBrush(Look.Backdrop) { Viewbox = new Rect(Left / screen.Width, Top / screen.Height, Width / screen.Width, Height / screen.Height) };
         if (Editing) _canvas.Children.Add(new System.Windows.Shapes.Rectangle { Width = Width, Height = Height, Fill = Look.Solid(Colors.Black, 0.35), IsHitTestVisible = false });
         _ghost.BorderBrush = Look.Dim;

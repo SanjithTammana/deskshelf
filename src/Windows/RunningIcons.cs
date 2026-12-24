@@ -1,8 +1,8 @@
-using static DeskShelf.Native;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text;
 using Microsoft.Win32;
+using static DeskShelf.Native;
 
 namespace DeskShelf;
 

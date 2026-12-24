@@ -158,7 +158,7 @@ internal static class SelfTest
                 var made = shell.CreateShortcut(link);
                 Check(((string)made.Arguments).Contains(pinned.Id) && File.Exists(((string)made.IconLocation).Split(',')[0]), "taskbar shortcut has its group and icon");
 
-                var flyout = Flyout.Content_(pinned, true, _ => { });
+                var flyout = Flyout.Body(pinned, true, _ => { });
                 flyout.Measure(new Size(800, 800));
                 flyout.Arrange(new Rect(flyout.DesiredSize));
                 Snapshot(flyout, Path.Combine(output, "flyout.png"));
@@ -415,7 +415,7 @@ internal static class SelfTest
                 var carried = Board.Load(Path.Combine(newHome, "board.json"));
                 Check(movedOk && carried?.Tiles is [{ Name: "Mine" }] && carried.Match.OldWallpaper == Path.Combine(newHome, "old-wallpaper.jpg")
                     && File.Exists(Path.Combine(newHome, "taskbar-original", "Chrome.lnk")) && !File.Exists(Path.Combine(newHome, "DeskShelf.log")), "an earlier copy's layout and originals move to the data folder");
-                new Board { Tiles = { new Tile { Name = "Newer" } } }.Save(Path.Combine(newHome, "board.json"));
+                new Board { Tiles = { new Tile { Name = "Newer", Apps = { shortcuts[0] } } } }.Save(Path.Combine(newHome, "board.json"));
                 Check(!Installer.MigrateFrom(oldHome, newHome) && Board.Load(Path.Combine(newHome, "board.json"))!.Tiles[0].Name == "Newer", "a later start never overwrites the layout with the old one");
 
                 // a pin themed by the earlier copy is still known as ours, and restores to the person's own icon
@@ -517,6 +517,36 @@ internal static class SelfTest
                 Check(true, "Enter on nothing and closing twice are harmless");
 
                 await WidgetTests.Run(Check, window, output, (element, file) => Snapshot(element, file));
+
+                // a layout nobody sensible would write still opens
+                var odd = Path.Combine(output, "odd.json");
+                File.WriteAllText(odd, """{"Tiles":[null,{"Kind":null,"Apps":null},{"Name":null,"Apps":["",null,"C:\\x.exe"],"W":99,"H":-3,"X":-5,"Y":100000,"Page":500,"Options":null,"Home":[1]},{"Kind":"from-the-future","W":2,"H":2}],"Theme":{"Ink":"not a colour","Tile":null},"MyThemes":null,"Seen":null,"Page":77,"Match":null}""");
+                var mended = Board.Load(odd)!;
+                var m = mended.Tiles.FirstOrDefault(t => t.Kind == "apps");
+                Check(mended.Tiles.Count == 2 && m is { W: 6, H: 1, X: 0, Page: 11, Home: null } && m.Apps.Count == 1 && mended.Page <= 11, "nonsense values in the layout are put back in range");
+                Check(Theme.Parse(mended.Theme.Ink) == System.Windows.Media.Colors.Gray && Theme.Parse(mended.Theme.Tile) == System.Windows.Media.Colors.Gray, "a bad colour turns grey instead of stopping the app");
+                File.WriteAllText(odd, "null");
+                Check(Board.Load(odd) is null, "an empty layout file starts afresh");
+                File.WriteAllText(odd, "{}");
+                Check(Board.Load(odd) is { Tiles.Count: 0 }, "and an empty object is an empty board");
+                var before2 = window.Board.Theme;
+                window.Board.Theme = mended.Theme;
+                Look.Apply(mended.Theme);
+                board.Tiles.Clear();
+                board.Put(new Tile { Kind = "from-the-future", W = 2, H = 2 }, 0, 0);
+                window.Rebuild();
+                Check(window.BuildMenu(board.Tiles[0], null).Items.Count > 0, "a widget this version does not know can still be moved and removed");
+                window.SetTheme(before2);
+
+                // typing on the bare desktop starts a search
+                board.Tiles.Clear();
+                window.Rebuild();
+                window.RaiseEvent(new System.Windows.Input.TextCompositionEventArgs(System.Windows.Input.Keyboard.PrimaryDevice,
+                    new System.Windows.Input.TextComposition(System.Windows.Input.InputManager.Current, window, "n")) { RoutedEvent = System.Windows.Input.TextCompositionManager.TextInputEvent });
+                await Task.Delay(300);
+                var typed = Application.Current.Windows.OfType<SearchWindow>().ToList();
+                Check(typed.Count == 1 && typed[0].Typed == "n", "typing on the desktop opens search with that letter");
+                foreach (var s in typed) s.Dismiss();
 
                 var group2 = PinTarget.App(shortcuts.First(x => x.Contains("PyCharm")));
                 var single2 = Pins.Make(group2, true, Path.Combine(output, "pins"), Path.Combine(output, "pins"));
