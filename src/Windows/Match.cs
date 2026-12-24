@@ -17,6 +17,7 @@ public sealed class MatchState
     public Dictionary<string, string> OldAccent { get; set; } = new();
     public bool Startup { get; set; } = true;
     public bool Applied { get; set; }
+    public bool Resume { get; set; } // taken off by an uninstall, to be put back by the next install
     public bool Offered { get; set; } // the themes sheet has been shown once
 
     public string OldWallpaper { get; set; } = "";
@@ -67,6 +68,7 @@ internal static class Match
         Try("start menu", Pins.AddHome);
         Try("own pins", () => { if (on.TaskbarIcons) ThemeOwnPins(board, data, Pins.StartFolder); });
         Try("startup", () => Pins.SetStartup(on.Startup));
+        m.Resume = false;
         m.Applied = true;
     }
 
@@ -95,11 +97,17 @@ internal static class Match
         var ours = current.StartsWith(Path.Combine(data, "wallpapers"), StringComparison.OrdinalIgnoreCase);
         if (m.OldWallpaper.Length > 0 || ours) return;
         if (current.Length == 0) { m.OldWallpaper = NoPicture; return; }
+        KeepWallpaper(m, data, current);
+    }
+
+    // A copy, because Windows may overwrite the file it was showing. The picture on show can already be
+    // that copy (it was put back by an uninstall), and copying a file onto itself fails.
+    internal static void KeepWallpaper(MatchState m, string data, string current)
+    {
         if (!File.Exists(current)) return;
-        // A copy, because Windows may overwrite the file it was showing.
         Directory.CreateDirectory(data);
-        var copy = Path.Combine(data, "old-wallpaper" + (Path.GetExtension(current) is { Length: > 0 } e ? e : ".jpg"));
-        File.Copy(current, copy, true);
+        var copy = Path.GetFullPath(Path.Combine(data, "old-wallpaper" + (Path.GetExtension(current) is { Length: > 0 } e ? e : ".jpg")));
+        if (!copy.Equals(Path.GetFullPath(current), StringComparison.OrdinalIgnoreCase)) File.Copy(current, copy, true);
         m.OldWallpaper = copy;
     }
 
@@ -292,9 +300,12 @@ internal static class Match
             var ours = File.Exists(saved) && IsThemed(icon);
             if (!ours) File.Copy(link, saved, true); // new, or rewritten by an update
             if (!File.Exists(saved)) continue;
-            var themed = Path.Combine(icons, Hash($"{Path.GetFileName(link)}{t.Tile}{t.Ink}{t.Recolor}{File.GetLastWriteTimeUtc(saved).Ticks}") + ".ico");
-            if (ours && icon.Equals(themed, StringComparison.OrdinalIgnoreCase)) continue;
-            if (!File.Exists(themed)) Pins.WriteIcon(themed, new List<string> { saved }, t.Recolor);
+            var stem = Hash($"{Path.GetFileName(link)}{t.Tile}{t.Ink}{t.Recolor}{File.GetLastWriteTimeUtc(saved).Ticks}") + "-";
+            if (ours && File.Exists(icon) && string.Equals(Path.GetDirectoryName(icon), icons, StringComparison.OrdinalIgnoreCase)
+                && Path.GetFileName(icon).StartsWith(stem, StringComparison.OrdinalIgnoreCase)) continue;
+            // Explorer can go on showing the old picture for a file name it has seen, so each redraw gets a new one.
+            var themed = Path.Combine(icons, $"{stem}{DateTime.UtcNow.Ticks:x}.ico");
+            Pins.WriteIcon(themed, new List<string> { saved }, t.Recolor);
             EditLink(link, icon: themed);
             Refresh(link);
         }
@@ -311,7 +322,7 @@ internal static class Match
         {
             var (target, arguments, icon) = ReadLink(link);
             if (!target.Equals(Environment.ProcessPath, StringComparison.OrdinalIgnoreCase)) continue;
-            var (key, apps) = arguments.StartsWith("--group ") && board.Tiles.FirstOrDefault(x => x.Id == arguments[8..]) is { } tile
+            var (key, apps) = arguments.StartsWith("--group ") && board.AllTiles.FirstOrDefault(x => x.Id == arguments[8..]) is { } tile
                 ? (tile.Id, tile.Apps.Where(Board.Exists).ToList())
                 : arguments.StartsWith("--open ") && Pins.Unquote(arguments[7..]) is var path && Board.Exists(path)
                     ? ("a" + Hash(path.ToLowerInvariant()), new List<string> { path })

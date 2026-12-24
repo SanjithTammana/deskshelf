@@ -22,6 +22,7 @@ internal static class SystemTests
         Match.Remember(board, Path.Combine(root, "remember"));
         check(board.Match.OldColors.Count == 3 && board.Match.OldAccent.Count == 7 && !board.Match.Applied,
             "how Windows looks is noted before anything is changed");
+        Uninstalled(check, root, shortcuts);
         var noted = Match.Remember(board, Path.Combine(root, "remember"));
         board.Match.TaskbarColor = false;
         check(noted.TaskbarColor, "what gets changed is what was noted, not what is switched afterwards");
@@ -78,6 +79,34 @@ internal static class SystemTests
         check(waited && finished && !File.Exists(program), "removal waits for any install in progress");
     }
 
+    // What an uninstall notes, and what the next install makes of it.
+    private static void Uninstalled(Action<bool, string> check, string root, List<string> shortcuts)
+    {
+        var folder = Directory.CreateDirectory(Path.Combine(root, "again")).FullName;
+        var saved = Path.Combine(folder, "old-wallpaper.jpg");
+        File.WriteAllText(saved, "picture");
+        var match = new MatchState();
+        Match.KeepWallpaper(match, folder, saved); // the picture on show is the copy an uninstall put back
+        check(match.OldWallpaper.Equals(saved, StringComparison.OrdinalIgnoreCase) && File.ReadAllText(saved) == "picture",
+            "the saved wallpaper can be remembered again after a reinstall");
+
+        var link = Path.Combine(folder, "pin.lnk");
+        Native.WriteLink(link, Environment.ProcessPath!, "--group back", null, Pins.AumId("back"));
+        Pins.Remove(link);
+        check(!File.Exists(link), "removing a pin unpins and deletes it");
+
+        var start = Path.Combine(folder, "start");
+        var board = new Board
+        {
+            Tiles = { new Tile { Id = "back", Name = "Tools", Apps = { shortcuts[0], shortcuts[1] } } },
+            PinsToRestore = { "--group back", "--group gone", "--open " + Pins.Quote(shortcuts[2]) },
+        };
+        Installer.RestorePins(board, Path.Combine(folder, "icons"), start);
+        var made = Directory.GetFiles(start, "*.lnk").Select(f => Native.ReadLink(f).Arguments).ToList();
+        check(made.Count == 2 && made.Contains("--group back") && board.PinsToRestore.Count == 0,
+            "a reinstall brings back the Start entries of pinned folders and apps");
+    }
+
     private static void Shortcuts(Action<bool, string> check, string root, List<string> shortcuts)
     {
         var real = Match.TaskbarFolder;
@@ -102,7 +131,14 @@ internal static class SystemTests
             File.Delete(other);
             File.Delete(ours);
             Match.ThemeTaskbar(new Board(), store);
-            var themed = Native.IconOf(link).File.StartsWith(store, StringComparison.OrdinalIgnoreCase);
+            var first = Native.IconOf(link).File;
+            var themed = first.StartsWith(store, StringComparison.OrdinalIgnoreCase);
+            Match.ThemeTaskbar(new Board(), store);
+            check(Native.IconOf(link).File == first, "a pin already in the theme is left alone");
+            Match.RestoreTaskbar(store);
+            Match.ThemeTaskbar(new Board(), store);
+            check(Native.IconOf(link).File is var again && again != first && File.Exists(again),
+                "a pin themed again gets a file name Explorer has not seen");
             Native.EditLink(link, target: Path.Combine(system, "charmap.exe"), icon: Native.IconOf(link).File);
             Match.RestoreTaskbar(store);
             check(themed && Native.ReadLink(link).Target.EndsWith("charmap.exe", StringComparison.OrdinalIgnoreCase) && Native.IconOf(link) == icon,

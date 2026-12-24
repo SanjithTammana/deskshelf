@@ -204,7 +204,7 @@ internal sealed class RunningIcons
     }
 
     // The windows that get a taskbar button.
-    private static List<IntPtr> AppWindows()
+    internal static List<IntPtr> AppWindows()
     {
         var found = new List<IntPtr>();
         EnumWindows((h, _) =>
@@ -242,7 +242,7 @@ internal sealed class RunningIcons
         return (files, explorer, text, ours);
     }
 
-    private static string? ImagePath(uint process)
+    internal static string? ImagePath(uint process)
     {
         var handle = OpenProcess(0x1000, false, process);
         if (handle == IntPtr.Zero) return null;
@@ -255,7 +255,7 @@ internal sealed class RunningIcons
         finally { CloseHandle(handle); }
     }
 
-    private static string? PackagedId(uint process)
+    internal static string? PackagedId(uint process)
     {
         var handle = OpenProcess(0x1000, false, process);
         if (handle == IntPtr.Zero) return null;

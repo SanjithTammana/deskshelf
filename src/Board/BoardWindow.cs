@@ -42,15 +42,23 @@ internal sealed partial class BoardWindow : Window
     private FrameworkElement? _carried;
 
     public Board Board { get; }
+    public string LayoutFile => _file;
+    public ScreenManager? Screens;
+    public event Action? Rebuilt, Saved;
+
+    private Display? _display; // null on the main screen
+    private Point _place;      // where this window sits on its monitor
+    private System.Windows.Size _monitor = new(SystemParameters.PrimaryScreenWidth, SystemParameters.PrimaryScreenHeight);
     public bool Simulating { get; set; } // tests replay gestures without launching anything or saving
     public bool Editing { get; private set; }
-    public bool Previewing => Board.Held is not null;
+    public bool Previewing => Board.Root.Held is not null;
     public Tile? Open => _open;
     public Action<PinTarget>? PinRequested;
     public Action? MatchRequested, RestoreRequested;
 
-    public BoardWindow(Board board, string file)
+    public BoardWindow(Board board, string file, Display? display = null)
     {
+        _display = display;
         Board = board;
         _file = file;
         Title = "DeskShelf";
@@ -81,11 +89,12 @@ internal sealed partial class BoardWindow : Window
         };
         WatchPageGestures();
         WatchSearchKeys();
+        Closed += (_, _) => _level?.Stop();
         // Empty space: hold to edit, click to step back, right-click for the menu.
         _canvas.MouseLeftButtonDown += (_, e) =>
         {
             if (e.OriginalSource != _canvas) return;
-            if (Board.Held is not null) return; // a theme preview ends with Keep or Cancel, not a stray click
+            if (Previewing) return; // a theme preview ends with Keep or Cancel, not a stray click
             if (Editing || _overlay is not null) Back();
             else { (_moved, _held) = (false, false); _hold.Stop(); _hold.Start(); }
         };
@@ -101,13 +110,51 @@ internal sealed partial class BoardWindow : Window
             level.Start(Dispatcher);
         };
 
-        Reflow(SystemParameters.WorkArea);
+        if (display is null) Reflow(SystemParameters.WorkArea);
+        else MoveTo(display);
+    }
+
+    /// <summary>Puts this window over another monitor's work area. Placed in pixels, because monitors may be
+    /// scaled differently from one another.</summary>
+    public void MoveTo(Display display)
+    {
+        var same = _display == display && Width > 0 && _canvas.Children.Count > 0;
+        _display = display;
+        if (same) return;
+        var handle = new WindowInteropHelper(this).EnsureHandle();
+        var work = display.Work;
+        // Twice: the first move may change the window's scale, which changes its size under it.
+        for (var i = 0; i < 2; i++) SetWindowPos(handle, IntPtr.Zero, (int)work.X, (int)work.Y, (int)work.Width, (int)work.Height, 0x4 | 0x10);
+        Reflow(new Rect(0, 0, work.Width / display.Scale, work.Height / display.Scale));
+    }
+
+    /// <summary>Takes this board off the screen for good: widgets stop, and the window closes.</summary>
+    public void Retire()
+    {
+        Collapse();
+        Abandon();
+        _search?.Dismiss();
+        _canvas.Children.Clear();
+        _views.Clear();
+        _widgets.Clear();
+        Close();
     }
 
     /// <summary>Fits the board to the work area. A tile the screen has no room for moves in, and goes back when there is.</summary>
     public void Reflow(Rect work)
     {
-        (Left, Top, Width, Height) = (work.Left, work.Top, work.Width, work.Height);
+        if (_display is { } d)
+        {
+            (Width, Height) = (work.Width, work.Height);
+            _place = new Point((d.Work.X - d.Bounds.X) / d.Scale, (d.Work.Y - d.Bounds.Y) / d.Scale);
+            _monitor = new System.Windows.Size(d.Bounds.Width / d.Scale, d.Bounds.Height / d.Scale);
+        }
+        else
+        {
+            (Left, Top, Width, Height) = (work.Left, work.Top, work.Width, work.Height);
+            _place = work.Location;
+            _monitor = new System.Windows.Size(SystemParameters.PrimaryScreenWidth, SystemParameters.PrimaryScreenHeight);
+        }
         Board.Columns = (int)((work.Width - Pad * 2 + Look.Gap) / P);
         Board.Rows = (int)((work.Height - Pad * 2 - BarSpace + Look.Gap) / P);
         (_padX, _padY) = (Math.Round((work.Width - (Board.Columns * P - Look.Gap)) / 2), Math.Round((work.Height - (Board.Rows * P - Look.Gap)) / 2));
@@ -157,17 +204,17 @@ internal sealed partial class BoardWindow : Window
         foreach (var gone in _widgets.Keys.Where(t => !Board.Tiles.Contains(t)).ToList()) _widgets.Remove(gone);
         _canvas.Children.Clear();
         _views.Clear();
-        Look.Scene(Board);
-        var screen = new System.Windows.Size(SystemParameters.PrimaryScreenWidth, SystemParameters.PrimaryScreenHeight);
-        _canvas.Background = new ImageBrush(Look.Backdrop) { Viewbox = new Rect(Left / screen.Width, Top / screen.Height, Width / screen.Width, Height / screen.Height) };
+        Look.Scene(Board.Root);
+        _canvas.Background = new ImageBrush(Look.Backdrop) { Viewbox = Look.Region(new Rect(_place.X, _place.Y, Width, Height), _monitor) };
         if (Editing) _canvas.Children.Add(new System.Windows.Shapes.Rectangle { Width = Width, Height = Height, Fill = Look.Solid(Colors.Black, 0.35), IsHitTestVisible = false });
         _ghost.BorderBrush = Look.Dim;
         _canvas.Children.Add(_ghost);
         foreach (var t in Board.Tiles.Where(t => t.Page == Board.Page)) Add(t);
         AddPageDots();
-        if (Editing && Board.Held is null) AddToolbar();
+        if (Editing && !Previewing) AddToolbar();
         ShowOverlay();
         if (_note is not null) _canvas.Children.Add(_note);
+        Rebuilt?.Invoke();
     }
 
     // Lets go of a drag without moving anything.
@@ -183,12 +230,13 @@ internal sealed partial class BoardWindow : Window
     private void Changed()
     {
         if (!Simulating) Board.Save(_file);
+        Saved?.Invoke();
     }
 
     private void Frost(Border panel, double x, double y, double w, double h)
     {
         var brush = Look.Glass();
-        Look.Aim(brush, Left + x, Top + y, w, h);
+        Look.Aim(brush, _place.X + x, _place.Y + y, w, h, _monitor);
         panel.Background = brush;
         panel.BorderBrush = Sheen();
     }
@@ -239,7 +287,7 @@ internal sealed partial class BoardWindow : Window
 
     private FrameworkElement Widget(Tile t)
     {
-        var key = (t.W, t.H, t.Kind + string.Join(";", t.Options.Select(o => o.Key + "=" + o.Value)), Look.Theme);
+        var key = (t.W, t.H, t.Kind + string.Join(";", t.Options.Select(o => o.Key + "=" + o.Value)) + string.Join(";", t.Blocks ?? new()), Look.Theme);
         if (_widgets.TryGetValue(t, out var kept) && kept.Key == key)
         {
             (kept.Element.Parent as Panel)?.Children.Remove(kept.Element);
@@ -531,7 +579,7 @@ internal sealed partial class BoardWindow : Window
         view.BeginAnimation(Canvas.TopProperty, null);
         Canvas.SetLeft(view, x);
         Canvas.SetTop(view, y);
-        Look.Aim(view.Background, Left + x, Top + y, view.Width, view.Height);
+        Look.Aim(view.Background, _place.X + x, _place.Y + y, view.Width, view.Height, _monitor);
 
         var target = _tile.Kind == "apps" ? TargetAt(_tile, at) : null;
         if (target != _target)
@@ -560,8 +608,17 @@ internal sealed partial class BoardWindow : Window
         return true;
     }
 
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int w, int h, int flags);
+
     [System.Runtime.InteropServices.DllImport("dwmapi.dll")]
     private static extern int DwmSetWindowAttribute(IntPtr window, int attribute, ref int value, int size);
+
+    // What clicking a widget's background does, for widgets that have such a thing.
+    internal void Face(Tile t)
+    {
+        if (_widgets.TryGetValue(t, out var made) && made.Element.Tag is Action click) click();
+    }
 
     public void Release(Point at)
     {
@@ -579,8 +636,9 @@ internal sealed partial class BoardWindow : Window
         {
             if (resizing || _held || Editing) return;
             var apps = Present(t);
+            if (t.Kind != "apps") { Face(t); return; }
             if (app is not null) Launch(app);
-            else if (t.Kind == "apps" && apps.Count == 1) Launch(apps[0]);
+            else if (apps.Count == 1) Launch(apps[0]);
             else if (apps.Count > 1 && _open != t) { _restingAt = at; Expand(t); return; }
             // Launched from an open group: close it, and do not reopen under the same pointer.
             if (_open == t && (app is not null || apps.Count == 1)) { Collapse(); _disarmed = t; }
@@ -642,7 +700,7 @@ internal sealed partial class BoardWindow : Window
         // A double click, from habit, must not open two copies.
         if (app == _launched && Environment.TickCount64 - _launchedAt < 1000 && !asAdmin) return;
         (_launched, _launchedAt) = (app, Environment.TickCount64);
-        Board.Uses[app] = Board.Uses.GetValueOrDefault(app) + 1;
+        Board.Root.Uses[app] = Board.Root.Uses.GetValueOrDefault(app) + 1;
         Changed();
         _level?.Lower();
         // Windows can take a while to start something; wait for it somewhere else.

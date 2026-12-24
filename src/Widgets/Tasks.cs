@@ -99,7 +99,10 @@ internal static partial class Widgets
                 (cpu.Width, cpu.TextAlignment, cpu.Margin) = (30, TextAlignment.Right, new Thickness(0, 0, 6, 0));
                 DockPanel.SetDock(cpu, Dock.Right);
                 line.Children.Add(cpu);
-                line.Children.Add(Look.Text(p.Ids.Length > 1 ? $"{p.Name} ({p.Ids.Length})" : p.Name, 10));
+                var name = Look.Text(p.Ids.Length > 1 ? $"{p.Name} ({p.Ids.Length})" : p.Name, 10);
+                name.ToolTip = "Switch to it";
+                Click(name, () => SwitchTo(p.Ids));
+                line.Children.Add(name);
                 rows.Children.Add(line);
             }
             busy = false;
@@ -137,6 +140,22 @@ internal static partial class Widgets
         return found.GroupBy(f => f.Name)
             .Select(g => new Row(g.Key, g.Sum(f => f.Cpu), g.Sum(f => f.Memory), g.Select(f => f.Id).ToArray()))
             .ToList();
+    }
+
+    // Brings forward the first window any of these processes has.
+    private static void SwitchTo(int[] ids)
+    {
+        foreach (var id in ids)
+        {
+            try
+            {
+                using var process = Process.GetProcessById(id);
+                if (process.MainWindowHandle == IntPtr.Zero) continue;
+                AppProbe.SwitchTo(process.MainWindowHandle);
+                return;
+            }
+            catch (Exception e) when (e is ArgumentException or InvalidOperationException) { }
+        }
     }
 
     private static void Start(string what)

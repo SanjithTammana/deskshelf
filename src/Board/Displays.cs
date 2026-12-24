@@ -1,0 +1,59 @@
+using System.Runtime.InteropServices;
+using System.Windows;
+
+namespace DeskShelf;
+
+/// <summary>One monitor. Bounds and Work are in screen pixels; Id stays the same across restarts and reconnects.</summary>
+internal sealed record Display(string Id, string Model, Rect Bounds, Rect Work, double Scale, bool Primary)
+{
+    public static IReadOnlyList<Display> Connected()
+    {
+        var found = new List<Display>();
+        EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, (IntPtr monitor, IntPtr _, IntPtr _, IntPtr _) =>
+        {
+            var info = new MonitorInfo { Size = Marshal.SizeOf<MonitorInfo>() };
+            if (!GetMonitorInfo(monitor, ref info)) return true;
+            var device = new DisplayDevice { Size = Marshal.SizeOf<DisplayDevice>() };
+            // The monitor's own interface path: its make and model, and where it is plugged in.
+            var path = EnumDisplayDevices(info.Device, 0, ref device, 1) && device.Id.Length > 0 ? device.Id : info.Device;
+            var scale = GetDpiForMonitor(monitor, 0, out var dpi, out _) == 0 ? dpi / 96.0 : 1;
+            found.Add(new Display(path.ToUpperInvariant(), ModelOf(path), ToRect(info.Monitor), ToRect(info.Work), scale, (info.Flags & 1) != 0));
+            return true;
+        }, IntPtr.Zero);
+        return found.OrderByDescending(d => d.Primary).ThenBy(d => d.Bounds.X).ThenBy(d => d.Bounds.Y).ToList();
+    }
+
+    // "\\?\DISPLAY#DEL40F4#5&2a9b&0&UID4352#{...}": the second part names the make and model.
+    internal static string ModelOf(string path) => path.Split('#') is { Length: > 2 } parts ? parts[1].ToUpperInvariant() : path.ToUpperInvariant();
+
+    private static Rect ToRect(Box b) => new(b.Left, b.Top, Math.Max(0, b.Right - b.Left), Math.Max(0, b.Bottom - b.Top));
+
+    [StructLayout(LayoutKind.Sequential)] private struct Box { public int Left, Top, Right, Bottom; }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct MonitorInfo
+    {
+        public int Size;
+        public Box Monitor, Work;
+        public int Flags;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string Device;
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct DisplayDevice
+    {
+        public int Size;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string Name;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string Text;
+        public int State;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string Id;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string Key;
+    }
+
+    private delegate bool Each(IntPtr monitor, IntPtr dc, IntPtr box, IntPtr data);
+
+    [DllImport("user32.dll")] private static extern bool EnumDisplayMonitors(IntPtr dc, IntPtr clip, Each each, IntPtr data);
+    [DllImport("user32.dll", EntryPoint = "GetMonitorInfoW", CharSet = CharSet.Unicode)] private static extern bool GetMonitorInfo(IntPtr monitor, ref MonitorInfo info);
+    [DllImport("user32.dll", EntryPoint = "EnumDisplayDevicesW", CharSet = CharSet.Unicode)] private static extern bool EnumDisplayDevices(string device, int number, ref DisplayDevice info, int flags);
+    [DllImport("shcore.dll")] private static extern int GetDpiForMonitor(IntPtr monitor, int kind, out int x, out int y);
+}

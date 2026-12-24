@@ -25,7 +25,7 @@ internal sealed partial class BoardWindow
         };
         SourceInitialized += (_, _) =>
         {
-            if (Simulating) return;
+            if (Simulating || _display is not null) return; // the main screen's board holds the shortcut
             var handle = new WindowInteropHelper(this).Handle;
             HwndSource.FromHwnd(handle)?.AddHook(Hotkey);
             foreach (var (name, modifiers, key) in new[] { ("Ctrl+Alt+Space", Ctrl | Alt, Space), ("Alt+Shift+Space", Alt | Shift, Space), ("Ctrl+Alt+K", Ctrl | Alt, (uint)'K') })
@@ -59,7 +59,7 @@ internal sealed partial class BoardWindow
     {
         var found = new List<Found>();
         var names = new HashSet<string>(StringComparer.CurrentCultureIgnoreCase);
-        int Favour(string app, int here) => here + Math.Min(12, Board.Uses.GetValueOrDefault(app) * 2);
+        int Favour(string app, int here) => here + Math.Min(12, Board.Root.Uses.GetValueOrDefault(app) * 2);
         void App(string app, string name, string detail, int here)
         {
             if (names.Add(name)) found.Add(new Found(name, detail, app, () => Launch(app), Favour(app, here)));
@@ -67,6 +67,8 @@ internal sealed partial class BoardWindow
         foreach (var tile in Board.Tiles.Where(t => t.Kind == "apps"))
             foreach (var app in Present(tile))
                 App(app, Board.Stem(app), tile.Name.Length > 0 ? tile.Name : Board.Pages > 1 ? $"page {tile.Page + 1}" : "", 3);
+        foreach (var tile in Board.AllTiles.Where(t => t.Kind == "apps"))
+            foreach (var app in Present(tile)) App(app, Board.Stem(app), tile.Name.Length > 0 ? tile.Name : "another screen", 2);
         foreach (var (name, id) in Apps.Latest ?? Array.Empty<(string, string)>().ToList())
         {
             Board.Labels.TryAdd(Board.StorePrefix + id, name);

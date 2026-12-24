@@ -181,6 +181,33 @@ internal static class Installer
         }
     }
 
+    // What each pinned folder or app runs, so a later install can make its Start entry again.
+    internal static List<string> PinArguments() =>
+        OurShortcuts().Select(link => ReadLink(link).Arguments)
+            .Where(a => a.StartsWith("--group ") || a.StartsWith("--open ")).Distinct().ToList();
+
+    /// <summary>Takes away the pins of folders that are no longer on any screen.</summary>
+    public static void DropPins(IReadOnlyList<string> gone)
+    {
+        var dead = gone.Select(id => "--group " + id).ToHashSet(StringComparer.Ordinal);
+        foreach (var link in OurShortcuts().Where(l => dead.Contains(ReadLink(l).Arguments)).ToList()) Pins.Remove(link);
+    }
+
+    // Windows lets only the person pin to the taskbar, so this brings back the Start entries to pin from.
+    internal static void RestorePins(Board board, string icons, string startFolder)
+    {
+        foreach (var arguments in board.PinsToRestore.ToList())
+        {
+            var value = arguments[(arguments.IndexOf(' ') + 1)..];
+            var pin = arguments.StartsWith("--group ")
+                ? board.AllTiles.FirstOrDefault(t => t.Id == value) is { } tile ? PinTarget.Group(tile) : null
+                : PinTarget.App(Pins.Unquote(value));
+            try { if (pin is not null && pin.Apps.Any(Board.Exists)) Pins.Make(pin, Look.Theme.Recolor, icons, startFolder); }
+            catch (Exception e) { Log.Write($"restore pin: {e.GetType().Name} {e.HResult:X8}"); }
+            board.PinsToRestore.Remove(arguments);
+        }
+    }
+
     // Shortcuts on the taskbar and in our Start folder that DeskShelf made: they carry its identity,
     // whatever the program they run is called.
     internal static IEnumerable<string> OurShortcuts() =>
@@ -216,10 +243,12 @@ internal static class Installer
         if (!first) { Warn("DeskShelf started again while being removed. Try once more."); return; }
         if (Board.Load(Paths.State) is { } board)
         {
+            board.Match.Resume = board.Match.Applied;
+            board.PinsToRestore = PinArguments();
             Match.Restore(board, Paths.Data);
             board.Save(Paths.State);
         }
-        foreach (var link in OurShortcuts().ToList()) File.Delete(link);
+        foreach (var link in OurShortcuts().ToList()) Pins.Remove(link);
         Pins.SetStartup(false);
         if (Directory.Exists(Pins.StartFolder) && !Directory.EnumerateFileSystemEntries(Pins.StartFolder).Any()) Directory.Delete(Pins.StartFolder);
         RemoveLater(Environment.ProcessId, Paths.InstalledExe, @"HKCU:\" + Listed, Setup)?.Dispose();

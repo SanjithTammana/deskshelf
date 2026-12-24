@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 
@@ -16,6 +17,31 @@ public sealed class Tile
     public int Page { get; set; }
     public int[]? Home { get; set; } // x, y, page, width and height on the usual screen, while a smaller one has moved it
     public Dictionary<string, string> Options { get; set; } = new();
+    public List<Block>? Blocks { get; set; } // what a widget built by hand is made of
+}
+
+/// <summary>One piece of a hand-built widget, placed on its grid of half tiles.</summary>
+public sealed class Block
+{
+    public string Source { get; set; } = ""; // "system", "app:<path>", "file:<name>", "button" or "text"
+    public string Piece { get; set; } = "";  // which part of that source
+    public string Text { get; set; } = "";   // the words of a text or button block
+    public string Target { get; set; } = ""; // what a button opens: chosen by the person, in the builder
+    public int X { get; set; }
+    public int Y { get; set; }
+    public int W { get; set; } = 1;
+    public int H { get; set; } = 1;
+    public override string ToString() => $"{Source}|{Piece}|{Text}|{Target}|{X},{Y},{W},{H}";
+}
+
+/// <summary>The layout of one monitor other than the main one.</summary>
+public sealed class ScreenLayout
+{
+    public string Model { get; set; } = ""; // the monitor's make and model, to find it again on another socket
+    public bool Off { get; set; }           // the person does not want DeskShelf on it
+    public bool Seen { get; set; }          // it has been set up once
+    public int Page { get; set; }
+    public List<Tile> Tiles { get; set; } = new();
 }
 
 /// <summary>Our own record of what sits where. User shortcuts are never moved or rewritten.</summary>
@@ -28,10 +54,34 @@ public sealed class Board
     public Theme Theme { get; set; } = new();
     public List<Theme> MyThemes { get; set; } = new();
     public MatchState Match { get; set; } = new();
-    public Dictionary<string, string> Names { get; set; } = new(StringComparer.OrdinalIgnoreCase); // names of Store apps
+    public List<string> PinsToRestore { get; set; } = new(); // the arguments of pins an uninstall removed
+    private ConcurrentDictionary<string, string> _names = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>Names of Store apps. There is one list, the main board's, read from more than one thread.</summary>
+    public ConcurrentDictionary<string, string> Names { get => _owner?._names ?? _names; set { if (_owner is null) _names = value; } }
     public HashSet<string> Installed { get; set; } = new(StringComparer.OrdinalIgnoreCase); // app ids already known
+    public List<string> Newest { get; set; } = new(); // apps installed lately, newest first
 
-    public int Page { get; set; } // the page on screen
+    private int _page;
+    private ScreenLayout? _layout; // set when this is the board of another monitor
+
+    /// <summary>The page on screen.</summary>
+    public int Page
+    {
+        get => _layout?.Page ?? _page;
+        set { if (_layout is null) _page = value; else _layout.Page = value; }
+    }
+
+    public Dictionary<string, ScreenLayout> Screens { get; set; } = new(StringComparer.Ordinal);
+
+    /// <summary>The main board, which owns the theme, the settings and the file.</summary>
+    [System.Text.Json.Serialization.JsonIgnore] public Board Root => _owner ?? this;
+    private Board? _owner;
+
+    /// <summary>Every tile on every monitor, plugged in or not.</summary>
+    [System.Text.Json.Serialization.JsonIgnore] public IEnumerable<Tile> AllTiles => Root.Tiles.Concat(Root.Screens.Values.SelectMany(s => s.Tiles));
+
+    /// <summary>Another monitor's layout, as a board that can be worked on like this one.</summary>
+    public Board View(string display) => new() { _owner = Root, _layout = Root.Screens[display], Tiles = Root.Screens[display].Tiles };
 
     /// <summary>How many pages there are: up to the last one with something on it, or the one shown.</summary>
     [System.Text.Json.Serialization.JsonIgnore] public int Pages => Math.Max(Page, Tiles.Count == 0 ? 0 : Tiles.Max(t => t.Page)) + 1;
@@ -117,7 +167,7 @@ public sealed class Board
             ? Labels.GetValueOrDefault(path, "App")
             : Regex.Replace(Path.GetFileNameWithoutExtension(path), @"\s+v?\d+(\.\d+)+$", "");
 
-    public static Dictionary<string, string> Labels = new(StringComparer.OrdinalIgnoreCase);
+    public static ConcurrentDictionary<string, string> Labels = new(StringComparer.OrdinalIgnoreCase);
     public const string StorePrefix = "shell:AppsFolder\\";
     public static bool IsStore(string path) => path.StartsWith("shell:", StringComparison.OrdinalIgnoreCase);
     public static bool Exists(string path) => IsStore(path) ? !Gone.Contains(path) : File.Exists(path) || Directory.Exists(path);
@@ -139,8 +189,12 @@ public sealed class Board
             if (!Installed.Add(id)) continue;
             changed = true;
             if (first || Regex.IsMatch(name, "uninstall|readme|help|website|documentation|license|release notes", RegexOptions.IgnoreCase)) continue;
-            if (Tiles.Any(t => t.Apps.Any(a => Stem(a).Equals(name, StringComparison.OrdinalIgnoreCase)))) continue;
             var path = StorePrefix + id;
+            Newest.Remove(path);
+            Newest.Insert(0, path);
+            Names[path] = name;
+            if (Newest.Count > 10) Newest.RemoveAt(Newest.Count - 1);
+            if (Tiles.Any(t => t.Apps.Any(a => Stem(a).Equals(name, StringComparison.OrdinalIgnoreCase)))) continue;
             Names[path] = name;
             Inbox(path);
         }
@@ -226,7 +280,7 @@ public sealed class Board
                 board.Repair();
                 board.Seen = new HashSet<string>(board.Seen, StringComparer.OrdinalIgnoreCase);
                 board.Installed = new HashSet<string>(board.Installed, StringComparer.OrdinalIgnoreCase);
-                board.Names = new Dictionary<string, string>(board.Names, StringComparer.OrdinalIgnoreCase);
+                board.Names = new ConcurrentDictionary<string, string>(board.Names, StringComparer.OrdinalIgnoreCase);
                 board.Uses = new Dictionary<string, int>(board.Uses, StringComparer.OrdinalIgnoreCase);
             }
             return board;
@@ -260,7 +314,14 @@ public sealed class Board
         Tiles ??= new();
         Seen ??= new();
         Installed ??= new();
-        Names ??= new();
+        Names ??= new(StringComparer.OrdinalIgnoreCase);
+        PinsToRestore ??= new();
+        Newest ??= new();
+        Newest.RemoveAll(p => p is null);
+        foreach (var tile in Tiles.Concat(Screens?.Values.SelectMany(s => s?.Tiles ?? new()) ?? Enumerable.Empty<Tile>()))
+        {
+            tile?.Blocks?.RemoveAll(b => b is null || b.Source is null || b.Piece is null || b.Text is null || b.Target is null);
+        }
         Uses ??= new();
         MyThemes ??= new();
         MyThemes.RemoveAll(t => t is null);
@@ -281,10 +342,20 @@ public sealed class Board
         }
         Tiles.RemoveAll(t => t.Kind == "apps" && t.Apps.Count == 0);
         Page = Math.Clamp(Page, 0, Tiles.Count == 0 ? 0 : Tiles.Max(t => t.Page));
+
+        Screens = new Dictionary<string, ScreenLayout>((Screens ?? new()).Where(s => s.Value is not null), StringComparer.Ordinal);
+        foreach (var layout in Screens.Values)
+        {
+            layout.Model ??= "";
+            var view = new Board { Tiles = layout.Tiles ?? new(), Page = layout.Page };
+            view.Repair(); // the same rules as for the main screen's tiles
+            (layout.Tiles, layout.Page) = (view.Tiles, view.Page);
+        }
     }
 
     public void Save(string file)
     {
+        if (_owner is not null) { _owner.Save(file); return; }
         if (Held is not { } held) { Write(file); return; }
         var shown = Snapshot();
         Restore(held);

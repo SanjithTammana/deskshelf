@@ -65,6 +65,7 @@ internal sealed partial class BoardWindow
 
     private void Sheet(Func<(string, FrameworkElement, FrameworkElement?)> make, bool side = false)
     {
+        _asked++;
         Collapse();
         if (!side) CloseOverlay(); // moving on to another panel drops an unkept preview
         (_sheet, _side, _scroller, _spot, _scroll) = (make, side, null, null, 0);
@@ -73,8 +74,11 @@ internal sealed partial class BoardWindow
         if (!Simulating) Activate();
     }
 
+    private int _asked; // a panel opened or closed since a slower one was asked for wins over it
+
     public void CloseOverlay()
     {
+        _asked++;
         var was = Board.Held;
         if (was is { } held)
         {
@@ -119,6 +123,7 @@ internal sealed partial class BoardWindow
         head.Children.Add(close);
         head.Children.Add(Look.Text("⠿  " + title.ToUpperInvariant(), 13));
         _scroller = new ScrollViewer { Content = body, VerticalScrollBarVisibility = _side ? ScrollBarVisibility.Hidden : ScrollBarVisibility.Auto };
+        _scroller.Resources[typeof(System.Windows.Controls.Primitives.ScrollBar)] = Look.ScrollStyle();
         var stack = new DockPanel();
         DockPanel.SetDock(head, Dock.Top);
         stack.Children.Add(head);
@@ -168,43 +173,133 @@ internal sealed partial class BoardWindow
         else _centreMoved = _spot;
         Canvas.SetLeft(_overlay, x);
         Canvas.SetTop(_overlay, y);
-        Look.Aim(_overlay.Background, Left + x, Top + y, w, h);
+        Look.Aim(_overlay.Background, _place.X + x, _place.Y + y, w, h, _monitor);
     }
 
     // ---- widget gallery ----
 
-    public void ShowGallery() => Sheet(() =>
-    {
-        var cards = new WrapPanel { Width = 4 * 208 };
-        foreach (var kind in Widgets.All)
-        {
-            var (w, h) = kind.Sizes[kind.Default];
-            var sample = Look.Panel();
-            (sample.Width, sample.Height, sample.Background) = (Size(w), Size(h), Look.Surface);
-            var widget = Widgets.Build(new Tile { Kind = kind.Id, W = w, H = h }, () => { });
-            widget.IsHitTestVisible = false;
-            sample.Child = widget;
-            var sizes = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center };
-            foreach (var (sw, sh) in kind.Sizes)
-            {
-                var chip = Look.Button($"{sw}×{sh}", () => AddWidget(kind.Id, sw, sh), radius: 9);
-                (chip.Padding, chip.Margin) = (new Thickness(7, 3, 7, 3), new Thickness(2, 0, 2, 0));
-                sizes.Children.Add(chip);
-            }
-            var card = new StackPanel { Width = 208, Margin = new Thickness(0, 0, 0, 16) };
-            card.Children.Add(new Viewbox { Width = 190, Height = 120, Child = sample, StretchDirection = StretchDirection.DownOnly });
-            var name = Look.Label(kind.Title, 10);
-            (name.MaxWidth, name.Margin) = (200, new Thickness(0, 7, 0, 6));
-            card.Children.Add(name);
-            card.Children.Add(sizes);
-            cards.Children.Add(card);
-        }
-        return ("Add a widget", cards, null);
-    });
+    public void ShowGallery() => _ = OpenGallery();
 
-    public void AddWidget(string kind, int w, int h)
+    // The apps are looked up first, away from the screen's thread, so nothing stutters while Windows answers.
+    internal async Task OpenGallery()
     {
-        var tile = new Tile { Kind = kind, W = w, H = h, Page = Board.Page };
+        var mine = ++_asked;
+        var offered = new List<string>();
+        try { offered = await OfferedApps(16); }
+        catch (Exception e) { Log.Write($"gallery: {e.GetType().Name} {e.HResult:X8}"); }
+        if (mine == _asked) Sheet(() => Gallery(offered)); // unless something else was opened or closed meanwhile
+    }
+
+    private (string, FrameworkElement, FrameworkElement?) Gallery(List<string> offered)
+    {
+        var apps = new WrapPanel { Width = 4 * 208 };
+        foreach (var path in offered.Take(4)) Card(apps, "app", Board.Stem(path), new() { ["app"] = path });
+        foreach (var file in WidgetFile.Names())
+            Card(apps, "feed", WidgetFile.Read(file, DateTime.Now)?.Title ?? Path.GetFileNameWithoutExtension(file), new() { ["file"] = file });
+
+        var own = new WrapPanel { Width = 4 * 208 };
+        foreach (var kind in Widgets.All.Where(k => k.Id is not ("app" or "feed" or "custom"))) Card(own, kind.Id, kind.Title, new());
+
+        // The other apps take a line each rather than a whole preview, so the gallery stays short.
+        var more = new WrapPanel { Width = 4 * 208, Margin = new Thickness(0, 0, 0, 16) };
+        void Chip(FrameworkElement content, Action run)
+        {
+            var chip = Look.Button(content, run, radius: 12);
+            (chip.Padding, chip.Margin) = (new Thickness(10, 5, 10, 5), new Thickness(0, 0, 8, 8));
+            more.Children.Add(chip);
+        }
+        foreach (var path in offered.Skip(4))
+        {
+            var line = new StackPanel { Orientation = Orientation.Horizontal };
+            var picture = Look.Icon(path, Look.Theme.Recolor, 16);
+            picture.Margin = new Thickness(0, 0, 7, 0);
+            line.Children.Add(picture);
+            line.Children.Add(Look.Text(Board.Stem(path), 10));
+            Chip(line, () => AddAppWidget(path, null));
+        }
+        Chip(Look.Text("Another app…", 10), () => ShowApps(AddAppWidget, "Choose an app"));
+
+        var make = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 14) };
+        make.Children.Add(Look.Button("+  Build your own", () => BuildWidget(), filled: true, radius: 14));
+        var ask = Look.Button("Have your AI assistant make one", CopyAssistantRequest, radius: 14);
+        ask.Margin = new Thickness(8, 0, 0, 0);
+        make.Children.Add(ask);
+
+        var body = new StackPanel();
+        body.Children.Add(make);
+        void Section(string title, FrameworkElement content)
+        {
+            var label = Look.Label(title, 10);
+            (label.Foreground, label.Margin, label.MaxWidth, label.HorizontalAlignment) = (Look.Dim, new Thickness(2, 0, 0, 8), 400, HorizontalAlignment.Left);
+            body.Children.Add(label);
+            body.Children.Add(content);
+        }
+        if (apps.Children.Count > 0) Section("Your apps", apps);
+        body.Children.Add(more);
+        Section("On your desktop", own);
+        return ("Add a widget", body, null);
+    }
+
+    private void Card(Panel cards, string id, string title, Dictionary<string, string> options)
+    {
+        var kind = Widgets.Find(id)!;
+        var (w, h) = kind.Sizes[kind.Default];
+        var sample = Look.Panel();
+        (sample.Width, sample.Height, sample.Background) = (Size(w), Size(h), Look.Surface);
+        var widget = Widgets.Build(new Tile { Kind = id, W = w, H = h, Options = new(options) }, () => { });
+        widget.IsHitTestVisible = false;
+        sample.Child = widget;
+        var sizes = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Center };
+        foreach (var (sw, sh) in kind.Sizes)
+        {
+            var chip = Look.Button($"{sw}×{sh}", () => AddWidget(id, sw, sh, options), radius: 9);
+            (chip.Padding, chip.Margin) = (new Thickness(5, 3, 5, 3), new Thickness(1, 0, 1, 2));
+            sizes.Children.Add(chip);
+        }
+        var card = new StackPanel { Width = 208, Margin = new Thickness(0, 0, 0, 16) };
+        card.Children.Add(new Viewbox { Width = 190, Height = 120, Child = sample, StretchDirection = StretchDirection.DownOnly });
+        var name = Look.Label(title, 10);
+        (name.MaxWidth, name.Margin, name.HorizontalAlignment) = (200, new Thickness(0, 7, 0, 6), HorizontalAlignment.Center);
+        card.Children.Add(name);
+        card.Children.Add(sizes);
+        cards.Children.Add(card);
+    }
+
+    // The apps offered without asking: those with more to show, then ones on a screen that have something in them.
+    internal Task<List<string>> OfferedApps(int most)
+    {
+        // What to look at is gathered here; the looking is done on the apps' own thread.
+        var installed = (Apps.Latest ?? new()).OrderBy(a => a.Name, StringComparer.CurrentCultureIgnoreCase)
+            .Select(a => (Path: Board.StorePrefix + a.Id, a.Name, a.Id)).ToList();
+        foreach (var (path, name, _) in installed) Board.Names.TryAdd(path, name);
+        var mine = Board.Root.AllTiles.SelectMany(t => t.Apps).Where(Board.Exists).Distinct(StringComparer.OrdinalIgnoreCase).Take(30).ToList();
+        return AppProbe.Aside(() =>
+        {
+            var extra = installed.Where(a => AppContent.HasExtra(new AppRef(a.Path, a.Name, a.Id, AppProbe.ExeOf(a.Id)))).Select(a => a.Path).ToList();
+            var windows = AppProbe.Windows();
+            var busy = mine.Where(path =>
+            {
+                // A widget for an app with no window and no recent item would only be its icon again.
+                var app = AppProbe.Resolve(path);
+                return windows.Any(w => AppProbe.Owns(app, w)) || (app.AppId is { } id && AppProbe.Recent(id, 1).Count > 0);
+            });
+            var found = new List<string>();
+            var names = new HashSet<string>(StringComparer.CurrentCultureIgnoreCase);
+            foreach (var path in extra.Concat(busy))
+                if (found.Count < most && names.Add(Board.Stem(path))) found.Add(path);
+            return found;
+        });
+    }
+
+    public void AddAppWidget(string path, string? name)
+    {
+        if (name is not null) Board.Names[path] = name;
+        AddWidget("app", 2, 2, new() { ["app"] = path });
+    }
+
+    public void AddWidget(string kind, int w, int h, Dictionary<string, string>? options = null, List<Block>? blocks = null)
+    {
+        var tile = new Tile { Kind = kind, W = w, H = h, Page = Board.Page, Options = new(options ?? new()), Blocks = blocks };
         if (Board.Nearest(tile, (Board.Columns - w) / 2.0, 0) is null) { CloseOverlay(); Notify("No room for that size on this page. Add a page, or shrink something."); return; }
         CloseOverlay();
         Board.Put(tile, (Board.Columns - w) / 2.0, 0);
@@ -214,7 +309,9 @@ internal sealed partial class BoardWindow
 
     // ---- app picker ----
 
-    public void ShowApps() => Sheet(() =>
+    public void ShowApps() => ShowApps(AddApp, "Add an app");
+
+    private void ShowApps(Action<string, string?> pick, string title) => Sheet(() =>
     {
         var all = (Apps.Latest ?? Apps.Installed()).OrderBy(a => a.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
         var search = new TextBox
@@ -245,7 +342,7 @@ internal sealed partial class BoardWindow
                     pictures[id] = picture;
                     line.Children.Add(picture);
                     line.Children.Add(Look.Text(name, 11));
-                    var button = Look.Button(line, () => AddApp(Board.StorePrefix + id, name));
+                    var button = Look.Button(line, () => pick(Board.StorePrefix + id, name));
                     (button.BorderThickness, button.HorizontalContentAlignment) = (new Thickness(0), HorizontalAlignment.Left);
                     results.Children.Add(button);
                 }
@@ -282,24 +379,26 @@ internal sealed partial class BoardWindow
         browse.Children.Add(Look.Button("Browse for a program or file…", () =>
         {
             var dialog = new Microsoft.Win32.OpenFileDialog { Title = "Add to DeskShelf", DereferenceLinks = false };
-            if (dialog.ShowDialog(this) == true) AddApp(dialog.FileName, null);
+            if (dialog.ShowDialog(this) == true) pick(dialog.FileName, null);
         }));
         var folder = Look.Button("Add a folder…", () =>
         {
             var dialog = new Microsoft.Win32.OpenFolderDialog { Title = "Add to DeskShelf" };
-            if (dialog.ShowDialog(this) == true) AddApp(dialog.FolderName, null);
+            if (dialog.ShowDialog(this) == true) pick(dialog.FolderName, null);
         });
         folder.Margin = new Thickness(8, 0, 0, 0);
         browse.Children.Add(folder);
 
         var body = new StackPanel { Width = 460 };
         body.Children.Add(search);
-        body.Children.Add(new ScrollViewer { Content = results, Height = Math.Min(360, Height - 320), VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Margin = new Thickness(0, 8, 0, 0) });
+        var list = new ScrollViewer { Content = results, Height = Math.Min(360, Height - 320), VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Margin = new Thickness(0, 8, 0, 0) };
+        list.Resources[typeof(System.Windows.Controls.Primitives.ScrollBar)] = Look.ScrollStyle();
+        body.Children.Add(list);
         body.Children.Add(browse);
         var hint = Look.Text("You can also drag a file or folder from Explorer onto the desktop.", 9.5, Look.Dim);
         hint.Margin = new Thickness(0, 10, 0, 0);
         body.Children.Add(hint);
-        return ("Add an app", body, null);
+        return (title, body, null);
     });
 
     private void AddApp(string path, string? name)
@@ -319,6 +418,8 @@ internal sealed partial class BoardWindow
 
     public void ShowThemes()
     {
+        // One place for themes: the main screen, whichever board asked.
+        if (_display is not null && Screens is { } all) { all.Main.ShowThemes(); return; }
         Board.Held ??= Board.Snapshot();
         Sheet(ThemePanel, side: true);
     }

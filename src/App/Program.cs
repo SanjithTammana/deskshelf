@@ -24,6 +24,7 @@ internal static class Program
 #if SELFTEST
         if (args is ["--selftest", var results]) { Offstage.Enter(); SelfTest.Run(app, results); return; }
         if (args is ["--demo", var pictures]) { Offstage.Enter(); Demo.Run(app, pictures); return; }
+        if (args is ["--probe", var found, .. var names]) { Probe.Run(found, names); return; }
 #endif
         switch (args)
         {
@@ -85,11 +86,14 @@ internal static class Program
         window.RestoreRequested = () => ApplyToWindows(window, restore: true);
         if (board.Route(Board.Shortcuts())) window.Rebuild();
         Installer.Retarget();
+        Installer.RestorePins(board, Path.Combine(Paths.Data, "pins"), Pins.StartFolder);
         board.Save(Paths.State);
         window.Show();
+        var screens = new ScreenManager(window, Display.Connected) { Removed = Installer.DropPins };
+        screens.Sync();
         Watch(window);
         Listen(app, window);
-        FollowScreen(window);
+        FollowScreen(window, screens);
         var running = new RunningIcons();
         running.Start(window);
         app.Exit += (_, _) => running.Stop();
@@ -104,7 +108,8 @@ internal static class Program
             if (alone) Monitor.Exit(Matching);
         };
 
-        if (board.Match.Applied) ApplyToWindows(window); // keep it that way after a restart or an update
+        // keep it that way after a restart or an update, and bring it back after a reinstall
+        if (board.Match.Applied || board.Match.Resume) ApplyToWindows(window);
         else if (!board.Match.Offered)
         {
             board.Match.Offered = true;
@@ -124,12 +129,13 @@ internal static class Program
     }
 
     // Docking, a second monitor, new scaling or a moved taskbar: lay the board out again.
-    private static void FollowScreen(BoardWindow window)
+    private static void FollowScreen(BoardWindow window, ScreenManager screens)
     {
         var settle = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1.5) };
         settle.Tick += (_, _) =>
         {
             settle.Stop();
+            screens.Sync(); // monitors plugged in or out, or rearranged
             var work = SystemParameters.WorkArea;
             if (work.Width < 600 || work == new Rect(window.Left, window.Top, window.Width, window.Height)) return;
             window.Reflow(work);
@@ -159,6 +165,22 @@ internal static class Program
             worker.Start();
         };
         _pending.Start();
+    }
+
+    private static void RedrawPins(BoardWindow window)
+    {
+        var worker = new Thread(() =>
+        {
+            try
+            {
+                lock (Matching)
+                    if (!Closing.IsCancellationRequested) Match.ThemeTaskbar(window.Board, Paths.Data);
+            }
+            // Nothing may escape a thread of our own: that would end the program.
+            catch (Exception e) { Log.Write($"match taskbar: {e.GetType().Name} {e.HResult:X8}"); }
+        }) { IsBackground = true };
+        worker.SetApartmentState(ApartmentState.STA);
+        worker.Start();
     }
 
     private static void ChangeWindows(BoardWindow window, bool restore)
@@ -223,7 +245,7 @@ internal static class Program
     {
         if (request == "quit") { app.Shutdown(); return; }
         if (request == "edit") { window.SetEditing(true); return; }
-        var tile = window.Board.Tiles.FirstOrDefault(t => t.Id == request);
+        var tile = window.Board.AllTiles.FirstOrDefault(t => t.Id == request);
         if (tile is null) return;
         var apps = tile.Apps.Where(Board.Exists).ToList();
         if (apps.Count == 1) Open(apps[0]);
@@ -254,6 +276,9 @@ internal static class Program
                 desktop.Renamed += (_, e) => Poke(e.FullPath);
                 desktop.Changed += (_, e) => Poke(e.FullPath);
             }
+
+        // Pins themed by an earlier version, or changed while DeskShelf was not running, are put right.
+        if (window.Board.Match is { Applied: true, TaskbarIcons: true }) RedrawPins(window);
 
         // Something newly pinned to the taskbar gets the theme's icon too.
         if (Directory.Exists(Match.TaskbarFolder))

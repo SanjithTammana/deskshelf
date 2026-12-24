@@ -30,6 +30,28 @@ internal sealed partial class BoardWindow
             item.Click += (_, _) => run();
             menu.Items.Add(item);
         }
+        if (ScreensMenu() is { } screens) menu.Items.Insert(menu.Items.Count - 1, screens);
+        return menu;
+    }
+
+    // Which monitors DeskShelf is on; only there when a second one is, or one has tiles waiting.
+    public MenuItem? ScreensMenu()
+    {
+        if (Screens is not { } all || (all.Extra.Count == 0 && all.Away == 0)) return null;
+        var menu = new MenuItem { Header = "Screens" };
+        foreach (var (number, display, on) in all.Extra)
+        {
+            var item = new MenuItem { Header = $"Show on screen {number}  ({display.Bounds.Width:F0} × {display.Bounds.Height:F0})", IsChecked = on };
+            // After the menu has closed: turning a screen off closes the window the menu belongs to.
+            item.Click += (_, _) => Application.Current.Dispatcher.BeginInvoke(() => all.Turn(display.Id, !on));
+            menu.Items.Add(item);
+        }
+        if (all.Away > 0)
+        {
+            var bring = new MenuItem { Header = "Bring apps from unplugged screens here" };
+            bring.Click += (_, _) => all.BringHere();
+            menu.Items.Add(bring);
+        }
         return menu;
     }
 
@@ -62,6 +84,7 @@ internal sealed partial class BoardWindow
                     Item("Open file location", () => Reveal(one));
                 }
                 Item($"Pin {name} to taskbar", () => PinRequested?.Invoke(PinTarget.App(one)));
+                Item($"Add {name} widget", () => AddAppWidget(one, null));
                 if (t.Apps.Count > 1) Item("Move out of group", () => { Board.Take(t, one); Board.Put(new Tile { Apps = { one }, Page = t.Page }, t.X, t.Y + t.H); Rebuild(); Changed(); });
                 Item("Remove from screen", () => { Board.Take(t, one); Rebuild(); Changed(); });
             }
@@ -106,6 +129,7 @@ internal sealed partial class BoardWindow
                 Choice("Face", "face", t.W == 1 && t.H == 1 ? "Analog" : "Dots", "Dots", "Digital", "Analog");
                 Choice("Hours", "hours", "24", "12", "24");
             }
+            if (t.Kind == "custom") Item("Edit widget…", () => BuildWidget(t));
             if (t.Kind == "weather") Item("Choose city…", () => ChooseCity(t));
             if (t.Kind == "agenda") Item("Calendar…", () => ChooseCalendar(t));
             Item("Remove widget", () => { Board.Tiles.Remove(t); Rebuild(); Changed(); });
@@ -120,11 +144,18 @@ internal sealed partial class BoardWindow
             Item(page < Board.Pages ? $"Page {page + 1}" : "New page", () => MoveToPage(t, to), page == t.Page);
         }
         into = menu;
+        if (Screens?.Elsewhere(this).ToList() is { Count: > 0 } others)
+        {
+            into = Item("Move to screen");
+            foreach (var (name, window) in others) Item(name, () => Screens!.Send(t, this, window));
+            into = menu;
+        }
         Line();
         Item("Add widget…", ShowGallery);
         Item("Add app…", ShowApps);
         Item("Themes…", ShowThemes);
         Item("Edit screen", () => SetEditing(!Editing), Editing);
+        if (ScreensMenu() is { } screens) menu.Items.Add(screens);
         Item("Close DeskShelf", () => Application.Current.Shutdown());
         return menu;
     }

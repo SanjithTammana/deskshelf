@@ -20,6 +20,7 @@ internal static class SelfTest
 
         // Nothing here may touch the real layout, pins or desktop: data and pins live under the output folder.
         Paths.Use(Path.Combine(output, "data"));
+        FakeApps.Make(Path.Combine(output, "apps"), DateTime.Now);
         var shortcuts = MakeShortcuts(Path.Combine(output, "shortcuts"));
         var pinFolder = MakeShortcuts(Path.Combine(output, "taskbar"), "Google Chrome", "Notepad", "Command Prompt");
         Match.TaskbarFolder = Path.GetDirectoryName(pinFolder[0])!;
@@ -534,6 +535,8 @@ internal static class SelfTest
                 Check(shrunk && big is { W: 4, H: 4, Home: null }, "a widget too big for a small screen shrinks to it, and grows back");
 
                 await SystemTests.Run(Check, output, shortcuts);
+                ScreenTests.Run(Check, output, shortcuts);
+                await AppTests.Run(Check, output);
 
                 // while the person works: nothing of the test is on screen, and an app is never covered
                 var shown = Application.Current.Windows.OfType<Window>().Select(w => new System.Windows.Interop.WindowInteropHelper(w).Handle).Where(h => h != IntPtr.Zero).ToList();
@@ -560,7 +563,12 @@ internal static class SelfTest
                 box.Typed = "add wid";
                 Check(box.Results.Count > 0 && box.Results[0].Title == "Add widget", "typing finds DeskShelf's own commands");
                 box.Accept(0);
+                await Task.Delay(1500);
                 Check(window.PanelBounds != Rect.Empty, "Enter runs what was picked");
+                _ = window.OpenGallery();
+                window.CloseOverlay();
+                await Task.Delay(1500);
+                Check(window.PanelBounds == Rect.Empty, "a gallery still loading does not open over what was done since");
                 window.CloseOverlay();
                 box = window.Search("");
                 box.Typed = "no such thing 123";

@@ -1,6 +1,6 @@
 # DeskShelf
 
-A calmer Windows desktop: app folders that open on hover, widgets, pages, search and themes, like a phone's home screen. It sits on top of the desktop and leaves Explorer alone.
+A calmer Windows desktop: app folders that open on hover, widgets for your apps, pages, search and themes, like a phone's home screen. It sits on top of the desktop and leaves Explorer alone.
 
 ![A DeskShelf desktop](docs/board.png)
 
@@ -16,7 +16,7 @@ It starts with Windows, keeps your layout, and you can delete the downloaded fil
 
 **Update:** download the newer file, run it, choose Yes. Your layout and themes stay.
 
-**Remove:** Settings → Apps → Installed apps → DeskShelf → Uninstall. Your Windows look is put back.
+**Remove:** Settings → Apps → Installed apps → DeskShelf → Uninstall. Your Windows look is put back and DeskShelf's taskbar pins are removed. Your layout is kept, so installing again brings it back.
 
 ## Using it
 
@@ -32,6 +32,8 @@ It starts with Windows, keeps your layout, and you can delete the downloaded fil
 | Turn the page | Two-finger swipe, scroll on empty desktop, `Ctrl+←` `Ctrl+→`, or the dots |
 | Carry a tile to another page | Drag it to the side of the screen and wait |
 | Pin an app or folder to the taskbar | Right-click → Pin |
+| Add an app’s widget | Right-click the app → Add … widget |
+| Set up another monitor | Right-click → Screens, or a tile → Move to screen |
 | Everything else | Right-click |
 
 If another program already uses `Ctrl+Alt+Space`, DeskShelf takes `Alt+Shift+Space` or `Ctrl+Alt+K`; the desktop's right-click menu shows which.
@@ -42,7 +44,43 @@ If another program already uses `Ctrl+Alt+Space`, DeskShelf takes `Alt+Shift+Spa
 
 ![Search](docs/search.png)
 
-## Widgets
+## App widgets
+
+![App widgets](docs/widgets.png)
+
+Every program can have a widget, in the same card at every size. Add one from **Add widget**, or by right-clicking an app. The gallery offers the apps that have something to show.
+
+| The widget shows | Where it comes from | Which apps |
+|---|---|---|
+| Open windows, then recent files. Click to switch or reopen | Windows' own taskbar lists | Any app. Some keep no recent list |
+| Today's tokens and the sessions at work | Claude Code's local transcripts | Claude |
+| How much of the plan's limits is used | Codex's local session files | Codex / ChatGPT |
+| Recent projects, open ones first | The IDE's recent-projects file | JetBrains IDEs |
+| Whatever you like | [A small JSON file](docs/widgets.md) | Any program or script |
+
+This is the idea behind iOS and Android widgets (the app supplies the content, the system draws it), adapted to Windows, where apps do not publish widgets to the desktop. The built-in Widgets board is separate and accepts only its own packaged providers.
+
+## Build your own
+
+![The widget builder](docs/builder.png)
+
+**Add widget → Build your own** gives a blank grid at the size you pick. Choose a source and click a piece to place it; drag to move it, drag its corner to resize it.
+
+| Source | Pieces |
+|---|---|
+| This computer | Time, date, processor, memory, disk, battery, network, uptime |
+| Any installed app, new ones listed first | Windows open, memory in use, windows and recent files, open button |
+| Claude, Codex, JetBrains | Also tokens today, sessions working, plan limits, latest project |
+| [A widget file](docs/widgets.md) | Its figure and each of its rows |
+| Yours | A button that opens a site, file or program; your own words |
+
+**Have your AI assistant make one** copies instructions you can paste into Claude, Codex or another assistant on your computer. It writes a widget file, which then appears in the gallery and the builder. DeskShelf has no account or AI connection of its own, and only draws the data.
+
+## Screens
+
+Each monitor has its own board and pages. Unplug one and its layout is kept; plug it back in and everything is where you left it. A new monitor starts with a clock.
+
+## Desktop widgets
 
 | Widget | Shows | Set up |
 |---|---|---|
@@ -50,7 +88,7 @@ If another program already uses `Ctrl+Alt+Space`, DeskShelf takes `Alt+Shift+Spa
 | Weather | Now, today's high and low; three days ahead at the widest size | Pick a city |
 | Agenda | Your next two weeks | Paste a calendar link, or choose an `.ics` file |
 | Calendar, Notes, Battery, Now playing | | — |
-| System, Task manager | Processor, memory, disk, network, busiest apps | — |
+| System, Task manager | Processor, memory, disk, network, busiest apps. Click a name to switch to it | — |
 
 For the agenda: in Google Calendar use *Settings → your calendar → Secret address in iCal format*; in Outlook on the web use *Settings → Calendar → Shared calendars → Publish* and copy the ICS link.
 
@@ -67,6 +105,7 @@ Built-in themes, or your own colours, background and glass. Icons are redrawn in
 ## What it touches
 
 - **Network:** only for widgets you set up. Weather sends the chosen city's position to Open-Meteo (and what you type, while picking it); the agenda fetches your calendar link. No telemetry, no accounts, no update checks.
+- **Your apps' data:** app widgets read window titles, Windows' recent lists, and the local files named above, only to draw them. Clicking a recent item opens a document, folder or web address, or hands a code file to its editor; it never runs a program or script. They take numbers, times and names from Claude and Codex files, never what was said. Nothing is stored or sent.
 - **Calendar link:** stored encrypted for your Windows account, and never logged.
 - **Files:** the program is in `%LOCALAPPDATA%\Programs\DeskShelf`; your layout, themes and the originals of anything changed are in `%LOCALAPPDATA%\DeskShelf`.
 - **Registry:** an entry so Windows lists it as installed, plus the appearance settings if you use *Make Windows match*. No services or scheduled tasks.
@@ -74,7 +113,8 @@ Built-in themes, or your own colours, background and glass. Icons are redrawn in
 
 ## Limits
 
-- One screen: the board covers the primary monitor.
+- Claude's plan limits are not kept on disk, so its widget shows tokens used, not the limit left.
+- Claude, Codex and JetBrains do not document these files; an update could change them, and the widget would then show less.
 - Windows does not let Settings, Start, Search, Task view or the tray be restyled.
 - A pinned Store app keeps its own taskbar icon until you unpin it. A themed Store app may lose its badge while DeskShelf runs.
 - *Show desktop* (`Win+D`) is detected from Windows' window layout, which a future Windows update could change.
@@ -107,6 +147,7 @@ Start-Process selftest/next/DeskShelf.exe -ArgumentList '--selftest', "`"$PWD/se
 | `src/Board` | The desktop: tiles, gestures, folders, pages, panels |
 | `src/Look` | Themes, icons, wallpaper |
 | `src/Widgets` | One file per widget, the calendar reader, the only network code |
+| `src/Apps` | App widgets and builder sources: what each app can show |
 | `src/Search` | Ranking and the search box |
 | `src/Windows` | Shortcuts, taskbar, Windows settings |
 | `tests` | Self test and the pictures above |
