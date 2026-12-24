@@ -24,6 +24,7 @@ internal static class Program
 #if SELFTEST
         if (args is ["--selftest", var results]) { Offstage.Enter(); SelfTest.Run(app, results); return; }
         if (args is ["--demo", var pictures]) { Offstage.Enter(); Demo.Run(app, pictures); return; }
+        if (args is ["--probe", var found, .. var names]) { Probe.Run(found, names); return; }
 #endif
         switch (args)
         {

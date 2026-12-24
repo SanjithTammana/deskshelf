@@ -11,7 +11,7 @@ internal sealed record AppRef(string Path, string Name, string? AppId, string? E
 /// <summary>A window a program has open, or something it had open lately.</summary>
 internal sealed record OpenWindow(IntPtr Handle, string Title, string? Exe, string? Package);
 
-internal sealed record RecentItem(string Name, string Target, string Arguments = "");
+internal sealed record RecentItem(string Name, string Target);
 
 /// <summary>
 /// What Windows itself knows about any program: its open windows, and the recent items it lists on its
@@ -19,6 +19,8 @@ internal sealed record RecentItem(string Name, string Target, string Arguments =
 /// </summary>
 internal static class AppProbe
 {
+    private const string Explorer = "Microsoft.Windows.Explorer";
+
     // Replaced by the tests, which have no programs of their own to look at.
     public static Func<List<OpenWindow>> Windows = OpenNow;
     public static Func<string, int, List<RecentItem>> Recent = RecentOf;
@@ -43,6 +45,9 @@ internal static class AppProbe
             }
             // Windows files recent items under the identity its Start list gives the app.
             id ??= (Apps.Latest ?? new()).FirstOrDefault(a => a.Name.Equals(name, StringComparison.OrdinalIgnoreCase)).Id ?? exe;
+            // File Explorer's entry names a folder of Windows' own, not the program its windows belong to.
+            if (Explorer.Equals(id, StringComparison.OrdinalIgnoreCase))
+                exe = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe");
         }
         catch (Exception e) when (e is IOException or COMException or UnauthorizedAccessException) { Log.Write($"app: {e.GetType().Name}"); }
         return new AppRef(path, name, id, exe);

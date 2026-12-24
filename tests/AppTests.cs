@@ -142,6 +142,7 @@ internal static class AppTests
         FakeApps.Feed("build.json", "{ \"title\": \"Build\", \"value\": \"passing\", \"link\": \"https://example.com\" }");
         check(AppContent.FromFile("build.json", now) is { Title: "Build", Value: "passing" } made && made.Tap?.Open == "https://example.com/",
             "a widget file becomes the same kind of widget");
+        check(AppProbe.Resolve(Board.StorePrefix + "Microsoft.Windows.Explorer").Exe?.EndsWith("explorer.exe") == true, "File Explorer's windows are recognised");
         check(AppProbe.ExeOf("Chrome") is null && AppProbe.ExeOf(@"{6D809377-6AF0-444B-8957-A3773F02200E}\App\a.exe")?.EndsWith(@"\App\a.exe") == true,
             "Start's folder ids are turned into file paths");
 

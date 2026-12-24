@@ -1,7 +1,7 @@
 namespace DeskShelf;
 
 /// <summary>What a click in a widget does. Nothing else can be done from one.</summary>
-internal sealed record Tap(string? Open = null, string Arguments = "", string? With = null, IntPtr Window = default, string? App = null);
+internal sealed record Tap(string? Open = null, string? With = null, IntPtr Window = default, string? App = null);
 
 internal sealed record Item(string Label, string Value = "", double? Progress = null, bool Live = false, Tap? Tap = null);
 
@@ -39,7 +39,7 @@ internal static class AppContent
         if (app.AppId is { } id)
             rows.AddRange(AppProbe.Recent(id, Most - Math.Min(rows.Count, 6))
                 .Where(r => windows.All(w => !w.Title.StartsWith(r.Name, StringComparison.OrdinalIgnoreCase)))
-                .Select(r => new Item(r.Name, Tap: new Tap(Open: r.Target, Arguments: r.Arguments, With: app.Exe))));
+                .Select(r => new Item(r.Name, Tap: new Tap(Open: r.Target, With: app.Exe))));
         var basic = new Content(app.Name, "",
             windows.Count == 0 ? "not open" : $"{windows.Count} open",
             rows,
