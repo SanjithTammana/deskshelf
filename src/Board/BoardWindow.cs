@@ -138,6 +138,7 @@ internal sealed partial class BoardWindow : Window
         Collapse();
         Abandon();
         _search?.Dismiss();
+        EndPairing();
         _canvas.Children.Clear();
         _views.Clear();
         _widgets.Clear();

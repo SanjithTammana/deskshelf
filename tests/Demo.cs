@@ -75,6 +75,12 @@ internal static class Demo
               "rows": [ { "label": "tests", "value": "209 of 209", "progress": 1 }, { "label": "coverage", "value": "82%", "progress": 0.82 } ] }
             """);
 
+        BluetoothDevices.Read = () => Task.FromResult(new BtState(true, new BtDevice[]
+        {
+            new("a", "Headphones", true, 82), new("b", "MX keyboard", true, 45), new("c", "Travel speaker", false, null)
+        }));
+        BluetoothDevices.Search = tell => { tell(new BtDevice[] { new("d", "Fitness band", false, null) }); return new MemoryStream(); };
+
         var window = new BoardWindow(board, Path.Combine(data, "board.json")) { Simulating = true };
         window.Show();
         window.Reflow(new Rect(0, 0, 1180, 720));
@@ -109,6 +115,8 @@ internal static class Demo
         };
         Add(mine, 9, 0);
         if (notepad is not null) Add(new Tile { Kind = "app", W = 2, H = 1, Page = page, Options = { ["app"] = notepad } }, 9, 2);
+        Add(new Tile { Kind = "bluetooth", W = 3, H = 2, Page = page }, 0, 3);
+        Add(new Tile { Kind = "bluetooth", Page = page }, 3, 3);
         window.SetCity(weather, new Widgets.Place("Lisbon", "Portugal", 38.72, -9.14));
         window.Rebuild();
         await Task.Delay(2500);
@@ -118,6 +126,10 @@ internal static class Demo
         window.Rebuild();
         await Task.Delay(2500);
         Picture(window.Surface, Path.Combine(output, "widgets.png"));
+        window.ShowDevices();
+        await Task.Delay(800);
+        Picture(window.Surface, Path.Combine(output, "bluetooth.png"));
+        window.CloseOverlay();
         window.BuildWidget(mine);
         await window.Pick(Sources.System);
         await Task.Delay(2500);

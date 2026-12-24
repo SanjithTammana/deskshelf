@@ -16,6 +16,23 @@ internal static class StressTests
         var feeds = (Feed.Fetch, Feed.Now);
         var real = (AppProbe.Windows, AppProbe.Recent);
         (AppProbe.Windows, AppProbe.Recent) = (() => new(), (_, _) => new()); // nothing of the person's is read
+        var radio = (BluetoothDevices.Read, BluetoothDevices.Turn, BluetoothDevices.Search, BluetoothDevices.Pair, BluetoothDevices.Remove);
+        var on = true;
+        var turned = new List<bool>();
+        var removed = new List<string>();
+        var devices = new List<BtDevice> { new("a", "Headphones", true, 15), new("b", new string('K', 200), false, null) };
+        BluetoothDevices.Read = () => Task.FromResult(new BtState(on, devices));
+        BluetoothDevices.Turn = to => { on = to; turned.Add(to); return Task.FromResult(true); };
+        var searching = 0;
+        BluetoothDevices.Search = tell =>
+        {
+            searching++;
+            tell(new BtDevice[] { new("new", "Speaker", false, null) });
+            return new Stop(() => searching--);
+        };
+        string? answered = "nothing asked";
+        BluetoothDevices.Pair = async (_, ask, _) => (answered = await ask(new BtAsk(BtStep.MatchPin, "123456"))) is not null;
+        BluetoothDevices.Remove = device => { removed.Add(device.Id); return Task.FromResult(true); };
         Directory.CreateDirectory(WidgetFile.Folder);
 
         // ---- widget files another program could write ----
@@ -174,7 +191,98 @@ internal static class StressTests
         window.Rebuild();
         check(ReferenceEquals(Box(), box) && box.Text == "half a sen" && note.Options["text"] == "half a sen", "a note keeps its box and its words when the board is redrawn");
         window.Retire();
+
+        await BluetoothChecks(check, turned, removed, () => searching, () => answered);
         (AppProbe.Windows, AppProbe.Recent) = real;
+        (BluetoothDevices.Read, BluetoothDevices.Turn, BluetoothDevices.Search, BluetoothDevices.Pair, BluetoothDevices.Remove) = radio;
+        var actual = await BluetoothDevices.Read(); // only counted: the person's devices are not written down
+        check(actual.On is not null || actual.Paired.Count == 0, $"this computer's Bluetooth is read ({(actual.On is null ? "none" : actual.On == true ? "on" : "off")}, {actual.Paired.Count} paired)");
+    }
+
+    private static async Task BluetoothChecks(Action<bool, string> check, List<bool> turned, List<string> removed, Func<int> searching, Func<string?> answered)
+    {
+        Button Named(DependencyObject root, string text) => All<Button>(root).First(b => b.Content is TextBlock t && t.Text == text);
+        string Words(DependencyObject root) => string.Join("|", All<TextBlock>(root).Select(t => t.Text));
+        void Press(Button b) => b.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+
+        var opened = 0;
+        var widget = Widgets.Build(new Tile { Kind = "bluetooth", W = 2, H = 2 }, () => { }, () => opened++);
+        await Task.Delay(50);
+        check(Words(widget).Contains("Headphones") && Words(widget).Contains("15%"), "the Bluetooth widget lists what is paired, with its battery");
+        Press(Named(widget, "ON"));
+        check(turned.Count == 0 && Words(widget).Contains("TURN OFF?"), "one press does not turn Bluetooth off");
+        Press(Named(widget, "TURN OFF?"));
+        check(turned.Count == 0, "nor does a double-click");
+        var sure = Widgets.SureAfter;
+        Widgets.SureAfter = 0;
+        Press(Named(widget, "TURN OFF?"));
+        await Task.Delay(50);
+        check(turned.SequenceEqual(new[] { false }) && Words(widget).Contains("OFF"), "the second does");
+        Press(Named(widget, "OFF"));
+        await Task.Delay(50);
+        check(turned.SequenceEqual(new[] { false, true }), "and one press turns it on again");
+        Press(Named(widget, "+"));
+        check(opened == 1, "+ opens the devices panel");
+
+        var panel = new PairingView();
+        await Task.Delay(50);
+        check(searching() == 1 && Words(panel.View).Contains("Speaker") && Words(panel.View).Contains("Headphones"), "the panel looks for new devices and lists the paired ones");
+        Press(Named(panel.View, "PAIR"));
+        await Task.Delay(50);
+        check(Words(panel.View).Contains("123456") && answered() == "nothing asked", "a number to compare is shown, and nothing is accepted before the answer");
+        Press(Named(panel.View, "YES, PAIR"));
+        await Task.Delay(100);
+        check(answered() == "" && Words(panel.View).Contains("Paired with Speaker."), "yes pairs it");
+        Press(All<Button>(panel.View).First(b => b.Content is TextBlock t && t.Text == "REMOVE"));
+        check(removed.Count == 0 && Words(panel.View).Contains("CONFIRM REMOVE"), "removing a device is asked twice");
+        Press(Named(panel.View, "CONFIRM REMOVE"));
+        await Task.Delay(100);
+        check(removed.SequenceEqual(new[] { "a" }), "then removes that one");
+        panel.Dispose();
+        check(searching() == 0, "closing the panel stops the search");
+
+        var closing = new PairingView();
+        await Task.Delay(50);
+        var stopped = default(CancellationToken);
+        BluetoothDevices.Pair = async (_, ask, closed) =>
+        {
+            stopped = closed;
+            var reply = await ask(new BtAsk(BtStep.EnterPin, ""));
+            removed.Add(reply ?? "turned down");
+            return reply is not null;
+        };
+        Press(Named(closing.View, "PAIR"));
+        await Task.Delay(50);
+        var typed = All<TextBox>(closing.View).Single();
+        typed.Text = "12";
+        closing.Seen(new[] { new BtDevice("late", "Late arrival", false, null) }, pointed: false);
+        closing.View.RaiseEvent(new System.Windows.Input.MouseEventArgs(System.Windows.Input.Mouse.PrimaryDevice, 0) { RoutedEvent = System.Windows.Input.Mouse.MouseLeaveEvent });
+        check(ReferenceEquals(All<TextBox>(closing.View).Single(), typed) && typed.Text == "12", "a PIN half typed survives new devices and the pointer leaving");
+        closing.Dispose();
+        await Task.Delay(50);
+        check(removed.Last() == "turned down" && stopped.IsCancellationRequested, "closing it while a PIN is asked for turns the pairing down, and stops it");
+
+        BtDevice One(string id) => new(id, id, false, null);
+        var still = new PairingView();
+        await Task.Delay(50);
+        still.Seen(new[] { One("b"), One("c") }, pointed: false);
+        var before = All<TextBlock>(still.View).Select(t => t.Text).ToList();
+        still.Seen(new[] { One("a"), One("c") }, pointed: true);
+        var under = All<TextBlock>(still.View).Select(t => t.Text).ToList();
+        check(before.IndexOf("b") < before.IndexOf("c") && under.IndexOf("b") == before.IndexOf("b") && under.IndexOf("c") == before.IndexOf("c") && under.IndexOf("a") > under.IndexOf("c"),
+            "no row moves from under the pointer as devices come and go");
+        still.Dispose();
+        Widgets.SureAfter = sure;
+    }
+
+    private sealed class Stop(Action run) : IDisposable { public void Dispose() => run(); }
+
+    private static IEnumerable<T> All<T>(DependencyObject node) where T : DependencyObject
+    {
+        if (node is T found) yield return found;
+        foreach (var child in LogicalTreeHelper.GetChildren(node))
+            if (child is DependencyObject d)
+                foreach (var deeper in All<T>(d)) yield return deeper;
     }
 
     private static T? Find<T>(DependencyObject node) where T : DependencyObject

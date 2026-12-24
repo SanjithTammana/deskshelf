@@ -76,6 +76,10 @@ This is the idea behind iOS and Android widgets (the app supplies the content, t
 
 **Have your AI assistant make one** copies instructions you can paste into Claude, Codex or another assistant on your computer. It writes a widget file, which then appears in the gallery and the builder. DeskShelf has no account or AI connection of its own, and only draws the data.
 
+## Bluetooth
+
+The Bluetooth widget shows whether Bluetooth is on, what is paired, what is connected and, where Windows knows it, each device's battery. **+** opens a panel that lists devices in pairing mode and removes paired ones; a PIN is shown or asked for when the device needs it. Turning Bluetooth off asks twice, since it can take your mouse or keyboard with it. Connecting and disconnecting are Windows' own: click a device to open its settings.
+
 ## Screens
 
 Each monitor has its own board and pages. Unplug one and its layout is kept; plug it back in and everything is where you left it. A new monitor starts with a clock.
