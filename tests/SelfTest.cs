@@ -534,6 +534,7 @@ internal static class SelfTest
                 Check(shrunk && big is { W: 4, H: 4, Home: null }, "a widget too big for a small screen shrinks to it, and grows back");
 
                 await SystemTests.Run(Check, output, shortcuts);
+                ScreenTests.Run(Check, output, shortcuts);
 
                 // while the person works: nothing of the test is on screen, and an app is never covered
                 var shown = Application.Current.Windows.OfType<Window>().Select(w => new System.Windows.Interop.WindowInteropHelper(w).Handle).Where(h => h != IntPtr.Zero).ToList();

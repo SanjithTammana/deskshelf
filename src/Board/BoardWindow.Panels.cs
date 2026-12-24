@@ -168,7 +168,7 @@ internal sealed partial class BoardWindow
         else _centreMoved = _spot;
         Canvas.SetLeft(_overlay, x);
         Canvas.SetTop(_overlay, y);
-        Look.Aim(_overlay.Background, Left + x, Top + y, w, h);
+        Look.Aim(_overlay.Background, _place.X + x, _place.Y + y, w, h, _monitor);
     }
 
     // ---- widget gallery ----
@@ -319,6 +319,8 @@ internal sealed partial class BoardWindow
 
     public void ShowThemes()
     {
+        // One place for themes: the main screen, whichever board asked.
+        if (_display is not null && Screens is { } all) { all.Main.ShowThemes(); return; }
         Board.Held ??= Board.Snapshot();
         Sheet(ThemePanel, side: true);
     }

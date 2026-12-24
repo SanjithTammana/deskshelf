@@ -48,17 +48,18 @@ internal static partial class Widgets
     private static void Live(FrameworkElement element, double seconds, Action update)
     {
         var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(seconds) };
-        timer.Tick += (_, _) => { if (!Covered()) update(); };
+        timer.Tick += (_, _) => { if (!Covered(element)) update(); };
         element.Loaded += (_, _) => { update(); timer.Start(); };
         element.Unloaded += (_, _) => timer.Stop();
         update();
     }
 
-    // Nothing to redraw while a maximized window on the main screen hides the desktop.
-    private static bool Covered()
+    // Nothing to redraw while a maximized window on the widget's own screen hides it.
+    private static bool Covered(FrameworkElement element)
     {
         var front = GetForegroundWindow();
-        return front != IntPtr.Zero && IsZoomed(front) && MonitorFromWindow(front, 1) == MonitorFromWindow(IntPtr.Zero, 1);
+        if (front == IntPtr.Zero || !IsZoomed(front) || Window.GetWindow(element) is not { } window) return false;
+        return MonitorFromWindow(front, 1) == MonitorFromWindow(new System.Windows.Interop.WindowInteropHelper(window).Handle, 1);
     }
 
     [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern IntPtr MonitorFromWindow(IntPtr window, int flags);

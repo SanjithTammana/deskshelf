@@ -186,6 +186,13 @@ internal static class Installer
         OurShortcuts().Select(link => ReadLink(link).Arguments)
             .Where(a => a.StartsWith("--group ") || a.StartsWith("--open ")).Distinct().ToList();
 
+    /// <summary>Takes away the pins of folders that are no longer on any screen.</summary>
+    public static void DropPins(IReadOnlyList<string> gone)
+    {
+        var dead = gone.Select(id => "--group " + id).ToHashSet(StringComparer.Ordinal);
+        foreach (var link in OurShortcuts().Where(l => dead.Contains(ReadLink(l).Arguments)).ToList()) Pins.Remove(link);
+    }
+
     // Windows lets only the person pin to the taskbar, so this brings back the Start entries to pin from.
     internal static void RestorePins(Board board, string icons, string startFolder)
     {
@@ -193,7 +200,7 @@ internal static class Installer
         {
             var value = arguments[(arguments.IndexOf(' ') + 1)..];
             var pin = arguments.StartsWith("--group ")
-                ? board.Tiles.FirstOrDefault(t => t.Id == value) is { } tile ? PinTarget.Group(tile) : null
+                ? board.AllTiles.FirstOrDefault(t => t.Id == value) is { } tile ? PinTarget.Group(tile) : null
                 : PinTarget.App(Pins.Unquote(value));
             try { if (pin is not null && pin.Apps.Any(Board.Exists)) Pins.Make(pin, Look.Theme.Recolor, icons, startFolder); }
             catch (Exception e) { Log.Write($"restore pin: {e.GetType().Name} {e.HResult:X8}"); }

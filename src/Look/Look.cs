@@ -84,11 +84,20 @@ internal static class Look
         return new ImageBrush(_tinted);
     }
 
-    public static void Aim(Brush brush, double x, double y, double width, double height)
+    public static void Aim(Brush brush, double x, double y, double width, double height, Size? monitor = null)
     {
-        if (brush is not ImageBrush glass) return;
+        if (brush is ImageBrush glass) glass.Viewbox = Region(new Rect(x, y, width, height), monitor);
+    }
+
+    /// <summary>The part of the backdrop behind a rectangle of a monitor. The picture is drawn for the main
+    /// screen; on a monitor of another shape it fills it and loses the edges, never stretching.</summary>
+    public static Rect Region(Rect at, Size? monitor = null)
+    {
         var (sw, sh) = (SystemParameters.PrimaryScreenWidth, SystemParameters.PrimaryScreenHeight);
-        glass.Viewbox = new Rect(x / sw, y / sh, width / sw, height / sh);
+        var size = monitor ?? new Size(sw, sh);
+        var (picture, screen) = (sw / sh, size.Width / size.Height);
+        var (w, h) = screen > picture ? (1.0, picture / screen) : (screen / picture, 1.0);
+        return new Rect((1 - w) / 2 + at.X / size.Width * w, (1 - h) / 2 + at.Y / size.Height * h, at.Width / size.Width * w, at.Height / size.Height * h);
     }
 
     public static System.Windows.Controls.Border Panel(double radius = 24) => new()

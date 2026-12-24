@@ -18,6 +18,16 @@ public sealed class Tile
     public Dictionary<string, string> Options { get; set; } = new();
 }
 
+/// <summary>The layout of one monitor other than the main one.</summary>
+public sealed class ScreenLayout
+{
+    public string Model { get; set; } = ""; // the monitor's make and model, to find it again on another socket
+    public bool Off { get; set; }           // the person does not want DeskShelf on it
+    public bool Seen { get; set; }          // it has been set up once
+    public int Page { get; set; }
+    public List<Tile> Tiles { get; set; } = new();
+}
+
 /// <summary>Our own record of what sits where. User shortcuts are never moved or rewritten.</summary>
 public sealed class Board
 {
@@ -32,7 +42,27 @@ public sealed class Board
     public Dictionary<string, string> Names { get; set; } = new(StringComparer.OrdinalIgnoreCase); // names of Store apps
     public HashSet<string> Installed { get; set; } = new(StringComparer.OrdinalIgnoreCase); // app ids already known
 
-    public int Page { get; set; } // the page on screen
+    private int _page;
+    private ScreenLayout? _layout; // set when this is the board of another monitor
+
+    /// <summary>The page on screen.</summary>
+    public int Page
+    {
+        get => _layout?.Page ?? _page;
+        set { if (_layout is null) _page = value; else _layout.Page = value; }
+    }
+
+    public Dictionary<string, ScreenLayout> Screens { get; set; } = new(StringComparer.Ordinal);
+
+    /// <summary>The main board, which owns the theme, the settings and the file.</summary>
+    [System.Text.Json.Serialization.JsonIgnore] public Board Root => _owner ?? this;
+    private Board? _owner;
+
+    /// <summary>Every tile on every monitor, plugged in or not.</summary>
+    [System.Text.Json.Serialization.JsonIgnore] public IEnumerable<Tile> AllTiles => Root.Tiles.Concat(Root.Screens.Values.SelectMany(s => s.Tiles));
+
+    /// <summary>Another monitor's layout, as a board that can be worked on like this one.</summary>
+    public Board View(string display) => new() { _owner = Root, _layout = Root.Screens[display], Tiles = Root.Screens[display].Tiles };
 
     /// <summary>How many pages there are: up to the last one with something on it, or the one shown.</summary>
     [System.Text.Json.Serialization.JsonIgnore] public int Pages => Math.Max(Page, Tiles.Count == 0 ? 0 : Tiles.Max(t => t.Page)) + 1;
@@ -282,10 +312,20 @@ public sealed class Board
         }
         Tiles.RemoveAll(t => t.Kind == "apps" && t.Apps.Count == 0);
         Page = Math.Clamp(Page, 0, Tiles.Count == 0 ? 0 : Tiles.Max(t => t.Page));
+
+        Screens = new Dictionary<string, ScreenLayout>((Screens ?? new()).Where(s => s.Value is not null), StringComparer.Ordinal);
+        foreach (var layout in Screens.Values)
+        {
+            layout.Model ??= "";
+            var view = new Board { Tiles = layout.Tiles ?? new(), Page = layout.Page };
+            view.Repair(); // the same rules as for the main screen's tiles
+            (layout.Tiles, layout.Page) = (view.Tiles, view.Page);
+        }
     }
 
     public void Save(string file)
     {
+        if (_owner is not null) { _owner.Save(file); return; }
         if (Held is not { } held) { Write(file); return; }
         var shown = Snapshot();
         Restore(held);
