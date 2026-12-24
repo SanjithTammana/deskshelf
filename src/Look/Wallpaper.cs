@@ -8,7 +8,10 @@ namespace DeskShelf;
 /// <summary>Draws theme wallpapers, and reads or sets the Windows one.</summary>
 internal static class Wallpaper
 {
-    public static (int W, int H) Screen => ((int)Math.Round(SystemParameters.PrimaryScreenWidth * Icons.Scale), (int)Math.Round(SystemParameters.PrimaryScreenHeight * Icons.Scale));
+    // From the monitor itself: the scale in force at sign-in may not be the main screen's any more.
+    public static (int W, int H) Screen => Display.Connected().FirstOrDefault(d => d.Primary) is { } main
+        ? ((int)main.Bounds.Width, (int)main.Bounds.Height)
+        : ((int)Math.Round(SystemParameters.PrimaryScreenWidth * Icons.Scale), (int)Math.Round(SystemParameters.PrimaryScreenHeight * Icons.Scale));
 
     public static BitmapSource Render(Theme t, int width, int height)
     {

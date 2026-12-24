@@ -12,10 +12,13 @@ internal static partial class Widgets
     /// <summary>The least time between asking "sure?" and taking the answer, so a double-click is not a yes.</summary>
     internal static int SureAfter = 600; // milliseconds
 
+    /// <summary>How long Windows is waited for before Bluetooth is called unavailable.</summary>
+    internal static TimeSpan Patience = TimeSpan.FromSeconds(20);
+
     private static FrameworkElement Bluetooth(Tile t, Action? setUp)
     {
         var root = new DockPanel { Margin = new Thickness(t.W == 1 ? 7 : 12, t.W == 1 ? 7 : 9, t.W == 1 ? 7 : 12, 7), Background = Brushes.Transparent };
-        var (busy, again) = (false, false);
+        var (busy, again, failed) = (false, false, false);
         var armedAt = 0L;
         var arm = false; // turning off can take the mouse or keyboard with it, so it is asked twice
         var shown = "";
@@ -29,8 +32,17 @@ internal static partial class Widgets
             do
             {
                 again = false;
-                try { state = await BluetoothDevices.Read(); draw(); } // the button never lags what was read
-                catch (Exception e) { Log.Write($"bluetooth: {e.GetType().Name} {e.HResult:X8}"); }
+                try
+                {
+                    state = await BluetoothDevices.Read().WaitAsync(Patience);
+                    failed = false;
+                    draw(); // the button never lags what was read
+                }
+                catch (Exception e)
+                {
+                    (state, failed) = (null, true);
+                    Log.Write($"bluetooth: {e.GetType().Name} {e.HResult:X8}");
+                }
             }
             while (again);
             busy = false;
@@ -44,20 +56,22 @@ internal static partial class Widgets
             if (on && !arm) { (arm, armedAt) = (true, Environment.TickCount64); draw(); return; }
             if (arm && Environment.TickCount64 - armedAt < SureAfter) return;
             arm = false;
-            try { await BluetoothDevices.Turn(!on); }
+            var done = false;
+            try { done = await BluetoothDevices.Turn(!on).WaitAsync(Patience); }
             catch (Exception e) { Log.Write($"bluetooth: {e.GetType().Name} {e.HResult:X8}"); }
+            if (!done) BluetoothDevices.OpenSettings(); // Windows would not: the switch there will
             Refresh();
         }
 
         draw = () =>
         {
             if (state?.On != true) arm = false; // turned off elsewhere: "Turn off?" must not turn it back on
-            var now = state is null ? "-" : $"{state.On}|{arm}|{string.Join(";", state.Paired)}";
+            var now = state is null ? (failed ? "!" : "-") : $"{state.On}|{arm}|{string.Join(";", state.Paired)}";
             if (now == shown) return; // nothing changed, so nothing moves under the pointer
             shown = now;
             root.Children.Clear();
             var connected = state?.Paired.Where(d => d.Connected).ToList() ?? new();
-            var words = state is null ? "Looking…" : state.On is null ? "No Bluetooth here" : state.On == false ? "Off"
+            var words = state is null ? (failed ? "Unavailable" : "Looking…") : state.On is null ? "No Bluetooth here" : state.On == false ? "Off"
                 : connected.Count == 0 ? "On" : connected.Count == 1 ? connected[0].Name : $"{connected.Count} connected";
 
             if (t.W == 1)
@@ -114,7 +128,7 @@ internal static partial class Widgets
                 }
                 line.Children.Add(Look.Text(device.Name, 10, device.Connected ? Look.Ink : Look.Dim));
                 // Windows has no way for a program to connect an earbud or a keyboard itself.
-                Click(line, () => Start("ms-settings:bluetooth"));
+                Click(line, () => BluetoothDevices.OpenSettings());
                 rows.Children.Add(line);
             }
             root.Children.Add(rows);

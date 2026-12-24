@@ -393,7 +393,7 @@ internal sealed partial class BoardWindow
 
         var body = new StackPanel { Width = 460 };
         body.Children.Add(search);
-        var list = new ScrollViewer { Content = results, Height = Math.Min(360, Height - 320), VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Margin = new Thickness(0, 8, 0, 0) };
+        var list = new ScrollViewer { Content = results, Height = Math.Max(120, Math.Min(360, Height - 320)), VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Margin = new Thickness(0, 8, 0, 0) };
         list.Resources[typeof(System.Windows.Controls.Primitives.ScrollBar)] = Look.ScrollStyle();
         body.Children.Add(list);
         body.Children.Add(browse);

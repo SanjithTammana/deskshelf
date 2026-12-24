@@ -13,7 +13,13 @@ internal sealed class PairingView : IDisposable
     public readonly StackPanel View = new() { Width = 380 };
 
     private readonly Dispatcher _dispatcher;
-    private readonly IDisposable? _search;
+    /// <summary>How often an open panel looks again at what is paired and whether Bluetooth is on.</summary>
+    internal static TimeSpan Again = TimeSpan.FromSeconds(5);
+
+    private IDisposable? _search;
+    private readonly DispatcherTimer _timer = new();
+    private CancellationTokenSource? _attempt;
+    private bool _reading, _failed;
     private IReadOnlyList<BtDevice> _found = Array.Empty<BtDevice>(), _paired = Array.Empty<BtDevice>();
     private TaskCompletionSource<string?>? _answer;
     private BtAsk? _ask;
@@ -28,12 +34,22 @@ internal sealed class PairingView : IDisposable
     public PairingView()
     {
         _dispatcher = Dispatcher.CurrentDispatcher;
-        try { _search = BluetoothDevices.Search(found => _dispatcher.BeginInvoke(() => Seen(found))); }
-        catch (Exception e) { Failed(e, "Windows could not look for devices."); }
+        Search();
         View.Background = System.Windows.Media.Brushes.Transparent;
         View.MouseLeave += (_, _) => { _removing = ""; _found = _latest; Draw(); };
         Draw();
         _ = Load();
+        _timer.Interval = Again;
+        _timer.Tick += (_, _) => { if (!_working) _ = Load(); };
+        _timer.Start();
+    }
+
+    private void Search()
+    {
+        _search?.Dispose();
+        _search = null;
+        try { _search = BluetoothDevices.Search(found => _dispatcher.BeginInvoke(() => Seen(found))); }
+        catch (Exception e) { Failed(e, "Windows could not look for devices."); }
     }
 
     // Nothing moves from under the pointer: what appears goes at the end, and what has gone stays until it leaves.
@@ -49,11 +65,27 @@ internal sealed class PairingView : IDisposable
 
     private async Task Load()
     {
-        try { var now = await BluetoothDevices.Read(); (_paired, _on) = (now.Paired, now.On); }
-        catch (Exception e) { Failed(e, "Windows could not list your devices."); }
-        _listed = true;
-        Draw();
+        if (_closed || _reading) return;
+        _reading = true;
+        var was = (_on, _failed, _listed, Listing(_paired));
+        try
+        {
+            var now = await BluetoothDevices.Read().WaitAsync(Widgets.Patience);
+            var back = _on == false && now.On == true; // the search stops with the radio
+            (_paired, _on, _failed) = (now.Paired, now.On, false);
+            if (now.On != true) _found = _latest = Array.Empty<BtDevice>();
+            if (back && !_closed) Search();
+        }
+        catch (Exception e)
+        {
+            if (!_failed) Failed(e, "Windows could not list your devices.");
+            _failed = true;
+        }
+        (_reading, _listed) = (false, true);
+        if (was != (_on, _failed, _listed, Listing(_paired))) Draw(); // else the buttons stay as they are
     }
+
+    private static string Listing(IReadOnlyList<BtDevice> devices) => string.Join("|", devices.Select(d => $"{d.Id}/{d.Name}"));
 
     private void Failed(Exception e, string words)
     {
@@ -66,20 +98,29 @@ internal sealed class PairingView : IDisposable
         if (_working) return;
         (_working, _status) = (true, $"Pairing with {device.Name}…");
         Draw();
+        var attempt = _attempt = CancellationTokenSource.CreateLinkedTokenSource(_closing.Token);
         try
         {
-            var done = await BluetoothDevices.Pair(device.Id, ask => _dispatcher.Invoke(() => Ask(ask)), _closing.Token);
+            var done = await BluetoothDevices.Pair(device.Id, ask => _dispatcher.Invoke(() => Ask(ask)), attempt.Token).WaitAsync(TimeSpan.FromMinutes(3));
             _status = done ? $"Paired with {device.Name}." : $"{device.Name} did not pair. Put it in pairing mode and try again.";
             if (done) _found = _found.Where(d => d.Id != device.Id).ToList();
         }
-        catch (Exception e) { Failed(e, $"{device.Name} did not pair."); }
+        catch (OperationCanceledException) { _status = $"Stopped pairing with {device.Name}."; }
+        catch (Exception e)
+        {
+            attempt.Cancel(); // given up on: nothing may be accepted for it later
+            Failed(e, $"{device.Name} did not pair.");
+        }
+        if (_closed) return;
         (_working, _ask) = (false, null);
         await Load();
+        Draw();
     }
 
     private Task<string?> Ask(BtAsk ask)
     {
         if (_closed) return Task.FromResult<string?>(null);
+        _answer?.TrySetResult(null); // a second question turns down the first, which no one can now answer
         _answer = new TaskCompletionSource<string?>();
         _ask = ask;
         Draw();
@@ -101,10 +142,12 @@ internal sealed class PairingView : IDisposable
         if (Environment.TickCount64 - _armedAt < Widgets.SureAfter) return;
         (_working, _removing, _status) = (true, "", $"Removing {device.Name}…");
         Draw();
-        try { _status = await BluetoothDevices.Remove(device) ? $"Removed {device.Name}." : $"Windows did not remove {device.Name}."; }
+        try { _status = await BluetoothDevices.Remove(device).WaitAsync(Widgets.Patience) ? $"Removed {device.Name}." : $"Windows did not remove {device.Name}."; }
         catch (Exception e) { Failed(e, $"Windows did not remove {device.Name}."); }
+        if (_closed) return;
         _working = false;
         await Load();
+        Draw();
     }
 
     private void Draw()
@@ -122,6 +165,7 @@ internal sealed class PairingView : IDisposable
         Add(Wrapped("READY TO PAIR", 9, Look.Dim));
         if (_on == false) Add(Wrapped("Bluetooth is off.", 10, Look.Dim));
         else if (!_listed) Add(Wrapped("Looking…", 10, Look.Dim)); // not before the list above is in, which would push them down
+        else if (_failed) { }
         else if (_found.Count == 0) Add(Wrapped("Looking… put your device in pairing mode and keep it close.", 10, Look.Dim));
         foreach (var device in _listed ? _found : Array.Empty<BtDevice>()) Add(Line(device.Name, "Pair", () => Pair(device)));
     }
@@ -136,7 +180,13 @@ internal sealed class PairingView : IDisposable
         };
         Add(Wrapped(words, 11, Look.Ink));
         if (ask.Pin.Length > 0) Add(Wrapped(ask.Pin, 30, Look.Ink));
-        if (ask.Step == BtStep.ShowPin) return;
+        if (ask.Step == BtStep.ShowPin)
+        {
+            var stop = Look.Button("Cancel", () => { _attempt?.Cancel(); Reply(null); }, radius: 9);
+            stop.HorizontalAlignment = HorizontalAlignment.Left;
+            Add(stop);
+            return;
+        }
         var buttons = new StackPanel { Orientation = Orientation.Horizontal };
         var pin = new TextBox
         {
@@ -145,7 +195,11 @@ internal sealed class PairingView : IDisposable
         };
         if (ask.Step == BtStep.EnterPin) Add(pin);
         buttons.Children.Add(Look.Button(ask.Step == BtStep.MatchPin ? "Yes, pair" : "Pair",
-            () => Reply(ask.Step == BtStep.EnterPin ? pin.Text.Trim() : ""), true, 9));
+            () =>
+            {
+                if (ask.Step == BtStep.EnterPin && pin.Text.Trim().Length == 0) return; // nothing typed yet
+                Reply(ask.Step == BtStep.EnterPin ? pin.Text.Trim() : "");
+            }, true, 9));
         var no = Look.Button("Cancel", () => Reply(null), radius: 9);
         no.Margin = new Thickness(8, 0, 0, 0);
         buttons.Children.Add(no);
@@ -179,6 +233,7 @@ internal sealed class PairingView : IDisposable
     public void Dispose()
     {
         _closed = true;
+        _timer.Stop();
         _closing.Cancel(); // before the answer below, so it cannot be taken as agreement
         _search?.Dispose();
         _answer?.TrySetResult(null);
