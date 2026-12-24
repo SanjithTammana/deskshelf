@@ -1,38 +1,117 @@
 # DeskShelf
 
-Black tiles on the Windows desktop: app groups that open on hover, a dot-matrix clock, pinnable taskbar groups.
+A calmer Windows desktop: app folders that open on hover, widgets, pages, search and themes, like a phone's home screen. It sits on top of the desktop and leaves Explorer alone.
 
-Build and test: `dotnet publish -c Release -o app`, then `app\DeskShelf.exe --selftest selftest`.
-Run: `app\DeskShelf.exe`. Layout is in `app\board.json`. Custom icons: `app\glyphs\<name>.png`.
+![A DeskShelf desktop](docs/board.png)
 
-## Rules
+## Install
 
-1. Explorer, the taskbar and the wallpaper are not modified, injected into, or re-parented into.
-2. User shortcuts are read and opened only. Icons are recoloured in memory, never on disk.
-3. No registry writes, services or scheduled tasks. Start with Windows is a menu choice, off by default.
-4. Anything that depends on undocumented behaviour must fail soft: the tiles misbehave, Windows does not.
-5. The runtime ships inside the folder.
+1. Open [the latest release](../../releases/latest) and download one file:
+   - `DeskShelf-…-win-x64.exe` for Intel and AMD processors (most PCs)
+   - `DeskShelf-…-win-arm64.exe` for Snapdragon and other Arm processors
+2. Run it. The app is not code-signed, so Windows may say **Windows protected your PC**: choose **More info**, then **Run anyway**. (Each release lists SHA-256 checksums if you want to verify the download, or [build it yourself](#build-from-source).)
+3. Choose **Yes** to install. No administrator rights are needed.
 
-The one soft dependency: desktop window class names, used to detect Show desktop (`DesktopLevel.cs`).
+It starts with Windows, keeps your layout, and you can delete the downloaded file.
 
-## Themes, widgets, matching Windows (2026-12-24)
+**Update:** download the newer file, run it, choose Yes. Your layout and themes stay.
 
-- Right-click a tile: open, pin to taskbar (Windows asks Yes/No), size, themes, edit screen.
-- Press and hold a tile for edit mode: add widgets or apps, drag, resize, remove.
-- "Apply to Windows" in Themes changes wallpaper, desktop icon visibility, light/dark mode,
-  taskbar pin icons and startup. Each is recorded first; "Restore my old Windows look" undoes them.
-  Originals: app\old-wallpaper.*, app\taskbar-original\. Restore before deleting the app folder.
+**Remove:** Settings → Apps → Installed apps → DeskShelf → Uninstall. Your Windows look is put back.
 
-## Taskbar icons of running apps
+## Using it
 
-With **Taskbar icons** on, each open app that is not pinned gets the theme's icon. DeskShelf sets the
-window's taskbar properties; nothing in the app is changed, and closing DeskShelf removes them. While
-themed, a Store-style app may lose its unread badge and its right-click recent list. A pinned Store app
-keeps its own icon until you unpin it. Settings, Start, Search, Task view and the tray cannot be restyled.
+| To | Do this |
+|---|---|
+| Open a folder | Rest the pointer on it, or click it |
+| Make a folder | Drag one app onto another |
+| Move a tile | Drag it. From an open folder, drag its name, or drag without moving the pointer first |
+| Take an app out of a folder | Open it, point at the app, drag it out |
+| Resize | Drag a tile's bottom-right corner |
+| Edit the screen | Press and hold, on a tile or on empty desktop |
+| Search apps and commands | `Ctrl+Alt+Space`, or just start typing on the desktop |
+| Turn the page | Two-finger swipe, scroll on empty desktop, `Ctrl+←` `Ctrl+→`, or the dots |
+| Carry a tile to another page | Drag it to the side of the screen and wait |
+| Pin an app or folder to the taskbar | Right-click → Pin |
+| Everything else | Right-click |
 
-## Safety nets
+If another program already uses `Ctrl+Alt+Space`, DeskShelf takes `Alt+Shift+Space` or `Ctrl+Alt+K`; the desktop's right-click menu shows which.
 
-- The layout is saved beside the old file and swapped in; `board.json.bak` is the save before it.
-- On a smaller screen tiles move into view, and go back on the usual one.
-- Widgets stop updating while a maximized window covers the desktop.
-- An uninstalled app is hidden; its place in the layout is kept.
+| A folder | Editing |
+|---|---|
+| ![An open folder](docs/group.png) | ![Edit mode](docs/edit.png) |
+
+![Search](docs/search.png)
+
+## Widgets
+
+| Widget | Shows | Set up |
+|---|---|---|
+| Clock | Dot, digital or analog face | — |
+| Weather | Now, and the next three days | Pick a city |
+| Agenda | Your next two weeks | Paste a calendar link, or choose an `.ics` file |
+| Calendar, Notes, Battery, Now playing | | — |
+| System, Task manager | Processor, memory, disk, network, busiest apps | — |
+
+For the agenda: in Google Calendar use *Settings → your calendar → Secret address in iCal format*; in Outlook on the web use *Settings → Calendar → Shared calendars → Publish* and copy the ICS link.
+
+## Themes
+
+Built-in themes, or your own colours, background and glass. Icons are redrawn in the theme's colour.
+
+| Ivory & Gold | Moss |
+|---|---|
+| ![Light theme](docs/light.png) | ![Green theme](docs/moss.png) |
+
+**Make Windows match** (optional, in Themes) can also set the wallpaper, hide the desktop icons, switch light or dark mode, colour the taskbar, and give taskbar buttons themed icons. Each setting is recorded before it is changed, and **Restore my old Windows look** puts it back.
+
+## What it touches
+
+- **Network:** only for widgets you set up. Weather sends the chosen city's position to Open-Meteo (and what you type, while picking it); the agenda fetches your calendar link. No telemetry, no accounts, no update checks.
+- **Calendar link:** stored encrypted for your Windows account, and never logged.
+- **Files:** the program is in `%LOCALAPPDATA%\Programs\DeskShelf`; your layout, themes and the originals of anything changed are in `%LOCALAPPDATA%\DeskShelf`.
+- **Registry:** an entry so Windows lists it as installed, plus the appearance settings if you use *Make Windows match*. No services or scheduled tasks.
+- **Explorer** is not injected into or patched.
+
+## Limits
+
+- One screen: the board covers the primary monitor.
+- Windows does not let Settings, Start, Search, Task view or the tray be restyled.
+- A pinned Store app keeps its own taskbar icon until you unpin it. A themed Store app may lose its badge while DeskShelf runs.
+- *Show desktop* (`Win+D`) is detected from Windows' window layout, which a future Windows update could change.
+- Developed on Windows 11 on Arm. The x64 build is checked automatically; older Windows 10 versions are untried.
+
+## Build from source
+
+Needs the [.NET 10 SDK](https://dotnet.microsoft.com/download).
+
+```powershell
+dotnet publish -c Release -o dist
+```
+
+Run `dist\DeskShelf.exe`, or `dist\DeskShelf.exe --install`.
+
+The self test drives the real gesture handlers without touching your mouse, layout or Windows settings:
+
+```powershell
+dotnet publish -c Release -p:SelfTest=true -o selftest/next
+```
+
+```powershell
+Start-Process selftest/next/DeskShelf.exe -ArgumentList '--selftest', "$PWD/selftest/results" -Wait; Get-Content selftest/results/selftest.txt
+```
+
+| Folder | Holds |
+|---|---|
+| `src/App` | Start-up, install and update, paths |
+| `src/Board` | The desktop: tiles, gestures, folders, pages, panels |
+| `src/Look` | Themes, icons, wallpaper |
+| `src/Widgets` | One file per widget, the calendar reader, the only network code |
+| `src/Search` | Ranking and the search box |
+| `src/Windows` | Shortcuts, taskbar, Windows settings |
+| `tests` | Self test and the pictures above |
+
+`DESKSHELF_DATA` points the app at another data folder, handy for trying changes without risking your layout. A picture named `<app name>.png` in the data folder's `glyphs` folder replaces that app's themed icon.
+
+## Credits and licence
+
+Weather data by [Open-Meteo.com](https://open-meteo.com/) (CC BY 4.0), free for non-commercial use. DeskShelf is released under the [MIT licence](LICENSE).
