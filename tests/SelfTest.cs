@@ -64,6 +64,41 @@ internal static class SelfTest
                 Check(window.Open is null, "no panel right after a drop");
                 Check(Vector.Subtract((Vector)BoardWindow.Centre(group), (Vector)start).Length > 300, "the group moved");
 
+                // the open group covers its tile; where the press lands decides what a drag takes
+                async Task<Point> Reopen()
+                {
+                    window.Away(group);
+                    var spot = BoardWindow.Centre(group);
+                    window.Rest(group, spot);
+                    await Task.Delay(600);
+                    return spot;
+                }
+                var here = await Reopen();
+                var face = new Rect(here.X - (group.W * 104 - 12) / 2.0, here.Y - (group.H * 104 - 12) / 2.0, group.W * 104 - 12, group.H * 104 - 12);
+                Check(window.OpenBounds.Contains(face), "an open group covers its tile, leaving nothing underneath it");
+                var held = group.Apps.Count;
+                window.PressOpen(group, group.Apps[0], here);
+                window.Move(start);
+                window.Release(start);
+                Check(group.Apps.Count == held && (BoardWindow.Centre(group) - start).Length < 80, "dragging from where the pointer rested moves the whole group");
+                here = await Reopen();
+                window.PressOpen(group, null, new Point(here.X, window.OpenBounds.Top + 14));
+                window.Move(new Point(empty.X, window.OpenBounds.Top + 14));
+                Check(window.Open is null, "the open group folds away once a drag starts");
+                window.Release(empty);
+                Check(group.Apps.Count == held, "dragging by its name moves the group too");
+                here = await Reopen();
+                var taken = group.Apps[^1];
+                var aside = here + new Vector(40, 40);
+                window.PressOpen(group, taken, aside);
+                window.Move(start);
+                window.Release(start);
+                Check(!group.Apps.Contains(taken) && board.Tiles.Any(t => t.Apps.SequenceEqual(new[] { taken })), "moving to another app first, then dragging, takes that app out");
+                window.Away(group);
+                window.Rest(group, BoardWindow.Centre(group) + new Vector(group.W * 52 - 14, group.H * 52 - 14));
+                await Task.Delay(600);
+                Check(window.Open is null, "resting on the resize corner does not open the group");
+
                 window.Press(single, BoardWindow.Centre(single), single.Apps[0]);
                 var other = board.Tiles.First(t => t != single && t.Kind == "apps" && t.Apps.Count == 1);
                 var over = BoardWindow.Centre(other);

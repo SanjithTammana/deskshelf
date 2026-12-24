@@ -70,7 +70,7 @@ internal sealed partial class BoardWindow : Window
         Drop += (_, e) => { if (e.Data.GetData(DataFormats.FileDrop) is string[] files) AddFiles(files, e.GetPosition(_canvas)); };
 
         _dwell.Tick += (_, _) => { _dwell.Stop(); if (_dwellOn is not null && _tile is null && !Editing) Expand(_dwellOn); };
-        _leave.Tick += (_, _) => { _leave.Stop(); Collapse(); };
+        _leave.Tick += (_, _) => { _leave.Stop(); if (!StillInUse()) Collapse(); };
         // Press and hold, as on a phone, to start editing.
         _hold.Tick += (_, _) => { _hold.Stop(); if (!_moved) { _held = true; SetEditing(true); } };
         MouseMove += (_, e) => Move(e.GetPosition(_canvas));
@@ -335,6 +335,7 @@ internal sealed partial class BoardWindow : Window
     {
         _leave.Stop();
         if (Editing || _tile is not null || t == _disarmed || t.Kind != "apps") return;
+        if (_open != t && OnGrip(t, at)) { _dwell.Stop(); return; } // the corner is for resizing
         var hidden = Present(t).Count > t.W * t.H;
         if (!hidden) { if (_open is not null && _open != t) Collapse(); return; }
         if (_open == t) return;
@@ -344,7 +345,28 @@ internal sealed partial class BoardWindow : Window
         _dwell.Start();
     }
 
-    private void Away(Tile t)
+    private static bool OnGrip(Tile t, Point at)
+    {
+        var corner = Centre(t) + new Vector(Size(t.W) / 2, Size(t.H) / 2);
+        return at.X > corner.X - 26 && at.Y > corner.Y - 26;
+    }
+
+    // The open group can sit under a still pointer without Windows having said so yet.
+    private bool StillInUse() =>
+        _panel is not null && (_naming?.IsKeyboardFocused == true || _panel.ContextMenu?.IsOpen == true
+            || (!Simulating && IsMouseOver && OpenBounds.Contains(Mouse.GetPosition(_canvas))));
+
+    public Rect OpenBounds => _panel is null ? Rect.Empty : new Rect(Canvas.GetLeft(_panel), Canvas.GetTop(_panel), _panel.DesiredSize.Width, _panel.DesiredSize.Height);
+
+    /// <summary>A press inside an open group. It covers its tile, so a press where the pointer came to rest
+    /// means the group itself; a press after moving to an app means that app.</summary>
+    public void PressOpen(Tile t, string? app, Point at)
+    {
+        if (app is null || (at - _restingAt).Length < 16) Press(t, at, app);
+        else Pull(t, app, at);
+    }
+
+    public void Away(Tile t)
     {
         if (t == _disarmed) _disarmed = null;
         if (_dwellOn == t) _dwell.Stop();
@@ -362,7 +384,7 @@ internal sealed partial class BoardWindow : Window
         {
             Text = t.Name, FontFamily = Look.Mono, FontSize = 11, Foreground = Look.Ink, CaretBrush = Look.Ink,
             Background = Brushes.Transparent, BorderThickness = new Thickness(0), TextAlignment = TextAlignment.Center,
-            CharacterCasing = CharacterCasing.Upper, Margin = new Thickness(0, 2, 0, 6)
+            CharacterCasing = CharacterCasing.Upper, Margin = new Thickness(0, 2, 0, 6), MinWidth = 70, HorizontalAlignment = HorizontalAlignment.Center
         };
         name.LostKeyboardFocus += (_, _) => { if (name.Text != t.Name.ToUpperInvariant()) { t.Name = name.Text; Fill(t); Changed(); } };
         name.KeyDown += (_, e) => { if (e.Key == Key.Enter) Collapse(); };
@@ -373,7 +395,7 @@ internal sealed partial class BoardWindow : Window
         {
             var cell = Look.App(a, Look.Theme.Recolor);
             cell.Height = 86;
-            cell.MouseLeftButtonDown += (_, e) => { Pull(t, a, e.GetPosition(_canvas)); CaptureMouse(); e.Handled = true; };
+            cell.MouseLeftButtonDown += (_, e) => { PressOpen(t, a, e.GetPosition(_canvas)); CaptureMouse(); e.Handled = true; };
             cell.MouseRightButtonUp += (_, e) => { Menu(t, a); e.Handled = true; };
             grid.Children.Add(cell);
         }
@@ -384,22 +406,20 @@ internal sealed partial class BoardWindow : Window
         var panel = Look.Panel();
         panel.Padding = new Thickness(10);
         panel.Child = stack;
+        // Never smaller than the tile, so nothing of it peeks out from behind.
+        (panel.MinWidth, panel.MinHeight) = (Size(t.W), Size(t.H));
+        // The name row and the gaps between apps drag the whole group.
+        panel.MouseLeftButtonDown += (_, e) => { PressOpen(t, null, e.GetPosition(_canvas)); CaptureMouse(); e.Handled = true; };
+        panel.MouseRightButtonUp += (_, e) => { Menu(t, null); e.Handled = true; };
         panel.MouseEnter += (_, _) => _leave.Stop();
         panel.MouseLeave += (_, _) => { if (_tile is null && !name.IsKeyboardFocused && panel.ContextMenu?.IsOpen != true) { _leave.Stop(); _leave.Start(); } };
         panel.Measure(new System.Windows.Size(double.PositiveInfinity, double.PositiveInfinity));
 
         var centre = Centre(t);
         var (w, h) = (panel.DesiredSize.Width, panel.DesiredSize.Height);
-        // Beside the tile, never over it: the tile stays there to be grabbed and moved.
-        var (tw, th) = (Size(t.W), Size(t.H));
-        var (tx, ty) = (_padX + t.X * P, _padY + t.Y * P);
-        const double gap = 6;
-        var across = Math.Clamp(centre.X - w / 2, 8, Math.Max(8, Width - w - 8));
-        var down = Math.Clamp(centre.Y - h / 2, 8, Math.Max(8, Height - h - 8));
-        var (left, top) = ty + th + gap + h <= Height - 4 ? (across, ty + th + gap)
-            : ty - gap - h >= 4 ? (across, ty - gap - h)
-            : tx + tw + gap + w <= Width - 4 ? (tx + tw + gap, down)
-            : (Math.Max(4, tx - gap - w), down);
+        // Over the tile, as a folder opens on a phone, kept inside the screen.
+        var left = Math.Clamp(centre.X - w / 2, 8, Math.Max(8, Width - w - 8));
+        var top = Math.Clamp(centre.Y - h / 2, 8, Math.Max(8, Height - h - 8));
         Canvas.SetLeft(panel, left);
         Canvas.SetTop(panel, top);
         System.Windows.Controls.Panel.SetZIndex(panel, 50);
@@ -407,7 +427,7 @@ internal sealed partial class BoardWindow : Window
 
         var scale = new ScaleTransform(1, 1, centre.X - left, centre.Y - top);
         panel.RenderTransform = scale;
-        var grow = new DoubleAnimation(0.86, 1, TimeSpan.FromMilliseconds(130)) { EasingFunction = new BackEase { Amplitude = 0.3 }, FillBehavior = FillBehavior.Stop };
+        var grow = new DoubleAnimation(Math.Clamp(Size(t.W) / w, 0.55, 0.9), 1, TimeSpan.FromMilliseconds(150)) { EasingFunction = new BackEase { Amplitude = 0.3 }, FillBehavior = FillBehavior.Stop };
         scale.BeginAnimation(ScaleTransform.ScaleXProperty, grow);
         scale.BeginAnimation(ScaleTransform.ScaleYProperty, grow);
         _canvas.Children.Add(panel);
@@ -524,7 +544,9 @@ internal sealed partial class BoardWindow : Window
             var apps = Present(t);
             if (app is not null) Launch(app);
             else if (t.Kind == "apps" && apps.Count == 1) Launch(apps[0]);
-            else if (apps.Count > 1 && _open != t) Expand(t);
+            else if (apps.Count > 1 && _open != t) { _restingAt = at; Expand(t); return; }
+            // Launched from an open group: close it, and do not reopen under the same pointer.
+            if (_open == t && (app is not null || apps.Count == 1)) { Collapse(); _disarmed = t; }
             return;
         }
 
