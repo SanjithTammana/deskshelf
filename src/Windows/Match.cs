@@ -157,20 +157,17 @@ internal static class Match
         var view = DesktopView();
         if (view == IntPtr.Zero) return;
         var shown = IconsShown();
+        // The record only changes if Explorer took the request.
         if (show)
         {
-            if (!shown && m.IconsHidden) ToggleIcons(view);
+            if (!shown && m.IconsHidden && !ToggleIcons(view)) return;
             m.IconsHidden = false;
         }
-        else if (shown)
-        {
-            ToggleIcons(view);
-            m.IconsHidden = true;
-        }
+        else if (shown && ToggleIcons(view)) m.IconsHidden = true;
     }
 
     // With a time limit: a hung Explorer must not take DeskShelf with it.
-    private static void ToggleIcons(IntPtr view) => SendMessageTimeout(view, 0x111 /* command */, 0x7402, IntPtr.Zero, 2 /* give up if hung */, 3000, out _);
+    private static bool ToggleIcons(IntPtr view) => SendMessageTimeout(view, 0x111 /* command */, 0x7402, IntPtr.Zero, 2 /* give up if hung */, 3000, out _) != IntPtr.Zero;
 
     // ---- light or dark ----
 

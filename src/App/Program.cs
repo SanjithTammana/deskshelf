@@ -22,8 +22,8 @@ internal static class Program
         SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(app.Dispatcher));
 
 #if SELFTEST
-        if (args is ["--selftest", var results]) { SelfTest.Run(app, results); return; }
-        if (args is ["--demo", var pictures]) { Demo.Run(app, pictures); return; }
+        if (args is ["--selftest", var results]) { Offstage.Enter(); SelfTest.Run(app, results); return; }
+        if (args is ["--demo", var pictures]) { Offstage.Enter(); Demo.Run(app, pictures); return; }
 #endif
         switch (args)
         {
@@ -95,9 +95,13 @@ internal static class Program
         app.Exit += (_, _) => running.Stop();
         app.Exit += (_, _) =>
         {
+            // Let a change to Windows that is under way finish, so it cannot hide the icons after this.
+            Closing.Cancel();
+            var alone = Monitor.TryEnter(Matching, 5000);
             // With DeskShelf closed there would be nothing on the desktop, so give the icons back.
             Match.ShowDesktopIcons(window.Board.Match, true);
             window.Board.Save(Paths.State);
+            if (alone) Monitor.Exit(Matching);
         };
 
         if (board.Match.Applied) ApplyToWindows(window); // keep it that way after a restart or an update
@@ -139,6 +143,7 @@ internal static class Program
 
     private static DispatcherTimer? _pending;
     private static readonly object Matching = new();
+    private static readonly CancellationTokenSource Closing = new();
 
     // Wallpaper, registry and taskbar work runs on its own thread, once, after the clicking stops.
     private static void ApplyToWindows(BoardWindow window, bool restore = false)
@@ -149,35 +154,44 @@ internal static class Program
         {
             _pending!.Stop();
             if (window.Previewing) return; // Keep or Cancel asks again
-            var worker = new Thread(() =>
-            {
-                lock (Matching)
-                {
-                    if (restore) Match.Restore(window.Board, Paths.Data);
-                    else
-                    {
-                        // What is there now goes to disk before any of it is changed, and only what was
-                        // noted is changed, whatever is switched on in the meantime. The window's thread
-                        // never waits for this lock, so asking it to save cannot deadlock.
-                        var choices = window.Dispatcher.Invoke(() =>
-                        {
-                            var noted = Match.Remember(window.Board, Paths.Data);
-                            window.Board.Save(Paths.State);
-                            return noted;
-                        });
-                        Match.Apply(window.Board, Paths.Data, choices);
-                    }
-                }
-                window.Dispatcher.BeginInvoke(() =>
-                {
-                    window.Board.Save(Paths.State);
-                    window.Rebuild();
-                });
-            }) { IsBackground = true };
+            var worker = new Thread(() => ChangeWindows(window, restore)) { IsBackground = true };
             worker.SetApartmentState(ApartmentState.STA);
             worker.Start();
         };
         _pending.Start();
+    }
+
+    private static void ChangeWindows(BoardWindow window, bool restore)
+    {
+        try
+        {
+            lock (Matching)
+            {
+                if (Closing.IsCancellationRequested) return;
+                if (restore) Match.Restore(window.Board, Paths.Data);
+                else
+                {
+                    // What is there now goes to disk before any of it is changed, and only what was noted
+                    // is changed, whatever is switched on in the meantime. Quitting cancels the request,
+                    // so this cannot wait on a window thread that is waiting on this lock.
+                    var choices = window.Dispatcher.Invoke(() =>
+                    {
+                        var noted = Match.Remember(window.Board, Paths.Data);
+                        window.Board.Save(Paths.State);
+                        return noted;
+                    }, DispatcherPriority.Normal, Closing.Token);
+                    Match.Apply(window.Board, Paths.Data, choices);
+                }
+            }
+            window.Dispatcher.BeginInvoke(() =>
+            {
+                window.Board.Save(Paths.State);
+                window.Rebuild();
+            });
+        }
+        // Nothing may escape a thread of our own: that would end the program.
+        catch (OperationCanceledException) { }
+        catch (Exception e) { Log.Write($"match: {e.GetType().Name} {e.HResult:X8}"); }
     }
 
     private static void Pin(PinTarget pin)

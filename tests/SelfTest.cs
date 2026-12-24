@@ -534,6 +534,13 @@ internal static class SelfTest
 
                 await SystemTests.Run(Check, output, shortcuts);
 
+                // while the person works: nothing of the test is on screen, and an app is never covered
+                var shown = Application.Current.Windows.OfType<Window>().Select(w => new System.Windows.Interop.WindowInteropHelper(w).Handle).Where(h => h != IntPtr.Zero).ToList();
+                Check(shown.Count > 0 && shown.All(Offstage.Unseen), "the test's own windows are never seen");
+                Check(DesktopLevel.MayCover("Progman", false) && DesktopLevel.MayCover("Shell_TrayWnd", false) && DesktopLevel.MayCover("Anything", true)
+                    && !DesktopLevel.MayCover("Chrome_WidgetWin_1", false) && !DesktopLevel.MayCover("CabinetWClass", false),
+                    "the board comes forward only over the desktop, never over an app in use");
+
                 // search
                 Check(Ranker.Score("py", "PyCharm") > Ranker.Score("py", "Spyder") && Ranker.Score("charm", "PyCharm") > 0, "a beginning beats a middle, and words inside names count");
                 Check(Ranker.Score("vsc", "Visual Studio Code") >= 70 && Ranker.Score("ij", "IntelliJ IDEA") > 0 && Ranker.Score("pchm", "PyCharm") > 0, "initials and skipped letters find things");

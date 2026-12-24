@@ -211,6 +211,9 @@ internal static class Installer
         using var only = OneAtATime();
         if (only is null) return;
         if (!StopRunning(out _)) { Warn("DeskShelf is still running and did not close. Close it and try again."); return; }
+        // Held while removing, so a click on a pinned group cannot start it again halfway through.
+        using var alone = new Mutex(true, Program.Single, out var first);
+        if (!first) { Warn("DeskShelf started again while being removed. Try once more."); return; }
         if (Board.Load(Paths.State) is { } board)
         {
             Match.Restore(board, Paths.Data);
@@ -230,7 +233,7 @@ internal static class Installer
     {
         const string script =
             "$lock = New-Object System.Threading.Mutex($false, $env:DS_LOCK); " +
-            "[System.Threading.EventWaitHandle]::OpenExisting($env:DS_READY).Set() | Out-Null; " +
+            "try { [System.Threading.EventWaitHandle]::OpenExisting($env:DS_READY).Set() | Out-Null } catch { exit 1 }; " + // nobody waiting: do nothing
             "try { $lock.WaitOne(60000) | Out-Null } catch { }; " +
             "Wait-Process -Id $env:DS_WAIT -ErrorAction SilentlyContinue; " +
             "foreach ($f in $env:DS_PROGRAM, ($env:DS_PROGRAM + '.new')) { " +
@@ -250,7 +253,13 @@ internal static class Installer
         start.Environment.Remove("PSModulePath"); // another PowerShell's modules would get in the way
         using var listening = new EventWaitHandle(false, EventResetMode.ManualReset, ready);
         var helper = Process.Start(start);
-        listening.WaitOne(TimeSpan.FromSeconds(15)); // until it holds the lock too, ours must not be let go
+        // Until the helper holds the lock too, ours must not be let go. One that cannot manage that is
+        // stopped: better a program left behind than a later install deleted.
+        if (helper is not null && !listening.WaitOne(TimeSpan.FromSeconds(30)))
+        {
+            Log.Write("uninstall: the helper did not start in time");
+            helper.Kill();
+        }
         return helper;
     }
 }

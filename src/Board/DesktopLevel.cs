@@ -50,13 +50,14 @@ internal sealed class DesktopLevel
     private void Check()
     {
         var foreground = GetForegroundWindow();
-        if (!_raised && Environment.TickCount64 > _quietUntil && DesktopIsAbove())
+        // Only ever over the desktop: whatever the window order says, an app in use is never covered.
+        if (!_raised && Environment.TickCount64 > _quietUntil && OnDesktop(foreground) && DesktopIsAbove())
         {
             _raised = true;
             Move(HWND_TOPMOST);
             Log.Write($"raise (show desktop): foreground={ClassOf(foreground)} visible={IsWindowVisible(_hwnd)}");
         }
-        else if (_raised && foreground != IntPtr.Zero && !IsOurs(foreground) && !IsShellWindow(foreground))
+        else if (_raised && !OnDesktop(foreground))
         {
             _raised = false;
             Move(HWND_NOTOPMOST);
@@ -122,8 +123,12 @@ internal sealed class DesktopLevel
         return result;
     }
 
-    private static bool IsShellWindow(IntPtr h) =>
-        ClassOf(h) is "Progman" or "WorkerW" or "Shell_TrayWnd" or "Shell_SecondaryTrayWnd";
+    private static bool OnDesktop(IntPtr foreground) =>
+        foreground == IntPtr.Zero || MayCover(ClassOf(foreground), IsOurs(foreground));
+
+    // The desktop, the taskbar, or DeskShelf itself; anything else is an app the person is using.
+    internal static bool MayCover(string windowClass, bool ours) =>
+        ours || windowClass is "Progman" or "WorkerW" or "Shell_TrayWnd" or "Shell_SecondaryTrayWnd";
 
     private static readonly IntPtr HWND_BOTTOM = 1;
     private static readonly IntPtr HWND_TOPMOST = -1;
