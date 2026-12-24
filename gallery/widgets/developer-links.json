@@ -1,0 +1,48 @@
+{
+  "format": 1,
+  "type": "widget",
+  "name": "Developer links",
+  "author": "DeskShelf",
+  "description": "GitHub and the .NET and Python documentation",
+  "size": [
+    2,
+    2
+  ],
+  "blocks": [
+    {
+      "source": "button",
+      "text": "GitHub",
+      "url": "https://github.com/",
+      "x": 0,
+      "y": 0,
+      "w": 2,
+      "h": 2
+    },
+    {
+      "source": "button",
+      "text": ".NET docs",
+      "url": "https://learn.microsoft.com/dotnet/",
+      "x": 2,
+      "y": 0,
+      "w": 2,
+      "h": 2
+    },
+    {
+      "source": "button",
+      "text": "Python docs",
+      "url": "https://docs.python.org/3/",
+      "x": 0,
+      "y": 2,
+      "w": 2,
+      "h": 2
+    },
+    {
+      "source": "text",
+      "text": "Ship it.",
+      "x": 2,
+      "y": 2,
+      "w": 2,
+      "h": 2
+    }
+  ]
+}

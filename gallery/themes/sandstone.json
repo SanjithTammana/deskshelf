@@ -1,0 +1,17 @@
+{
+  "format": 1,
+  "type": "theme",
+  "name": "Sandstone",
+  "author": "DeskShelf",
+  "description": "Warm paper and brown ink",
+  "theme": {
+    "tile": "#F7F1E8",
+    "ink": "#4A3526",
+    "accent": "#8A4B2A",
+    "back1": "#E8DCCB",
+    "back2": "#BFA98C",
+    "pattern": "Plain",
+    "glass": 0.3,
+    "recolor": true
+  }
+}

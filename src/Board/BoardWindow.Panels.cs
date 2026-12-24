@@ -226,6 +226,9 @@ internal sealed partial class BoardWindow
         var ask = Look.Button("Have your AI assistant make one", CopyAssistantRequest, radius: 14);
         ask.Margin = new Thickness(8, 0, 0, 0);
         make.Children.Add(ask);
+        var library = Look.Button("Library", () => ShowLibrary("widget"), radius: 14);
+        library.Margin = new Thickness(8, 0, 0, 0);
+        make.Children.Add(library);
 
         var body = new StackPanel();
         body.Children.Add(make);
@@ -477,6 +480,9 @@ internal sealed partial class BoardWindow
         var sign = Look.Label("+", 24);
         sign.Height = 42;
         Card(sign, "New theme", NewTheme, false);
+        var more = Look.Label("⤓", 24);
+        more.Height = 42;
+        Card(more, "Library & AI", () => ShowLibrary("theme"), false);
 
         var mine = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 2, 0, 0), Height = 30 };
         body.Children.Add(mine);
@@ -491,6 +497,9 @@ internal sealed partial class BoardWindow
             rename.Margin = delete.Margin = new Thickness(6, 0, 0, 0);
             mine.Children.Add(rename);
             mine.Children.Add(delete);
+            var share = Look.Button("Share", ShareTheme);
+            share.Margin = new Thickness(6, 0, 0, 0);
+            mine.Children.Add(share);
         }
 
         Section("Colors");

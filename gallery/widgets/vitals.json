@@ -1,0 +1,45 @@
+{
+  "format": 1,
+  "type": "widget",
+  "name": "Vitals",
+  "author": "DeskShelf",
+  "description": "Processor, memory, disk and battery at a glance",
+  "size": [
+    2,
+    2
+  ],
+  "blocks": [
+    {
+      "source": "system",
+      "piece": "stat:cpu",
+      "x": 0,
+      "y": 0,
+      "w": 2,
+      "h": 2
+    },
+    {
+      "source": "system",
+      "piece": "stat:memory",
+      "x": 2,
+      "y": 0,
+      "w": 2,
+      "h": 2
+    },
+    {
+      "source": "system",
+      "piece": "stat:disk",
+      "x": 0,
+      "y": 2,
+      "w": 2,
+      "h": 2
+    },
+    {
+      "source": "system",
+      "piece": "stat:battery",
+      "x": 2,
+      "y": 2,
+      "w": 2,
+      "h": 2
+    }
+  ]
+}
