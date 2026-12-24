@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <Version>1.0.0</Version>
+    <Product>DeskShelf</Product>
+    <Description>A calmer Windows desktop: app groups, widgets, pages and themes.</Description>
+    <!-- The Windows version in the name unlocks media controls and taskbar pinning. -->
+    <TargetFramework>net10.0-windows10.0.22621.0</TargetFramework>
+    <SupportedOSPlatformVersion>10.0.19041.0</SupportedOSPlatformVersion>
+    <RuntimeIdentifier Condition="'$(RuntimeIdentifier)' == ''">$(NETCoreSdkRuntimeIdentifier)</RuntimeIdentifier>
+    <UseWPF>true</UseWPF>
+    <!-- The runtime ships inside, so a system runtime update cannot break it. -->
+    <SelfContained>true</SelfContained>
+    <PublishReadyToRun>true</PublishReadyToRun>
+    <!-- Publishing always makes one file, the same kind that is released and installed. -->
+    <PublishSingleFile>true</PublishSingleFile>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <DefaultItemExcludes>$(DefaultItemExcludes);app\**;selftest\**;dist\**</DefaultItemExcludes>
+  </PropertyGroup>
+
+  <!-- The self test is built in only on request, so released copies carry no test code. -->
+  <PropertyGroup Condition="'$(SelfTest)' == 'true'">
+    <DefineConstants>$(DefineConstants);SELFTEST</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(SelfTest)' != 'true'">
+    <Compile Remove="tests\**" />
+  </ItemGroup>
+</Project>

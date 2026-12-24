@@ -1,0 +1,313 @@
+using System.Text.Json;
+using System.Text.RegularExpressions;
+
+namespace DeskShelf;
+
+public sealed class Tile
+{
+    public string Id { get; set; } = Guid.NewGuid().ToString("N")[..8];
+    public string Kind { get; set; } = "apps"; // "apps" or a widget id
+    public string Name { get; set; } = "";
+    public List<string> Apps { get; set; } = new();
+    public int X { get; set; }
+    public int Y { get; set; }
+    public int W { get; set; } = 1;
+    public int H { get; set; } = 1;
+    public int Page { get; set; }
+    public int[]? Home { get; set; } // x, y, page, width and height on the usual screen, while a smaller one has moved it
+    public Dictionary<string, string> Options { get; set; } = new();
+}
+
+/// <summary>Our own record of what sits where. User shortcuts are never moved or rewritten.</summary>
+public sealed class Board
+{
+    public const string NewGroup = "New";
+
+    public List<Tile> Tiles { get; set; } = new();
+    public HashSet<string> Seen { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+    public Theme Theme { get; set; } = new();
+    public List<Theme> MyThemes { get; set; } = new();
+    public MatchState Match { get; set; } = new();
+    public Dictionary<string, string> Names { get; set; } = new(StringComparer.OrdinalIgnoreCase); // names of Store apps
+    public HashSet<string> Installed { get; set; } = new(StringComparer.OrdinalIgnoreCase); // app ids already known
+
+    public int Page { get; set; } // the page on screen
+
+    /// <summary>How many pages there are: up to the last one with something on it, or the one shown.</summary>
+    [System.Text.Json.Serialization.JsonIgnore] public int Pages => Math.Max(Page, Tiles.Count == 0 ? 0 : Tiles.Max(t => t.Page)) + 1;
+
+    public const int MostPages = 12;
+
+    /// <summary>Drops pages with nothing on them, keeping the person on the page they were looking at.</summary>
+    public bool Compact()
+    {
+        var used = Tiles.Select(t => t.Page).Distinct().OrderBy(p => p).ToList();
+        var shown = Math.Max(0, used.Count(p => p <= Page) - 1);
+        var changed = shown != Page;
+        foreach (var t in Tiles)
+        {
+            var at = used.IndexOf(t.Page);
+            changed |= at != t.Page;
+            t.Page = at;
+        }
+        Page = shown;
+        return changed;
+    }
+
+    [System.Text.Json.Serialization.JsonIgnore] public int Columns = 12;
+    [System.Text.Json.Serialization.JsonIgnore] public int Rows = 8;
+
+    public bool Free(Tile tile, int x, int y, int w, int h) =>
+        x >= 0 && y >= 0 && x + w <= Columns && y + h <= Rows &&
+        !Tiles.Any(o => o != tile && o.Page == tile.Page && x < o.X + o.W && o.X < x + w && y < o.Y + o.H && o.Y < y + h);
+
+    public (int X, int Y)? Nearest(Tile tile, double fx, double fy)
+    {
+        (int, int)? best = null;
+        var distance = double.MaxValue;
+        for (var x = 0; x < Columns; x++)
+        for (var y = 0; y < Rows; y++)
+        {
+            var d = (x - fx) * (x - fx) + (y - fy) * (y - fy);
+            if (d < distance && Free(tile, x, y, tile.W, tile.H)) (distance, best) = (d, (x, y));
+        }
+        return best;
+    }
+
+    /// <summary>Moves a tile to the nearest free spot on its page, else on a later page, else an earlier
+    /// one. A tile larger than the screen is shrunk to it. False only when every page is full.</summary>
+    public bool Settle(Tile tile, double fx, double fy)
+    {
+        (tile.W, tile.H) = (Math.Min(tile.W, Math.Max(1, Columns)), Math.Min(tile.H, Math.Max(1, Rows)));
+        var first = Math.Clamp(tile.Page, 0, MostPages - 1);
+        for (var n = 0; n < MostPages; n++)
+        {
+            tile.Page = (first + n) % MostPages;
+            if (Nearest(tile, fx, fy) is var (x, y)) { (tile.X, tile.Y) = (x, y); return true; }
+        }
+        tile.Page = first;
+        return false;
+    }
+
+    /// <summary>Adds a tile where there is room, so tiles never stack.</summary>
+    public Tile Put(Tile tile, double fx, double fy)
+    {
+        if (!Settle(tile, fx, fy)) (tile.X, tile.Y) = (0, 0);
+        Tiles.Add(tile);
+        return tile;
+    }
+
+    public void Merge(Tile from, Tile into)
+    {
+        if (into.Name.Length == 0) into.Name = Guess(into.Apps.Concat(from.Apps));
+        into.Apps.AddRange(from.Apps.Except(into.Apps).ToList());
+        Tiles.Remove(from);
+    }
+
+    public void Take(Tile tile, string app)
+    {
+        tile.Apps.Remove(app);
+        if (tile.Apps.Count == 0) Tiles.Remove(tile);
+        else if (tile.Apps.Count == 1) (tile.W, tile.H, tile.Name) = (1, 1, "");
+    }
+
+    // A version number in a shortcut's name changes on update; the app is still the same one.
+    public static string Stem(string path) =>
+        IsStore(path)
+            ? Labels.GetValueOrDefault(path, "App")
+            : Regex.Replace(Path.GetFileNameWithoutExtension(path), @"\s+v?\d+(\.\d+)+$", "");
+
+    public static Dictionary<string, string> Labels = new(StringComparer.OrdinalIgnoreCase);
+    public const string StorePrefix = "shell:AppsFolder\\";
+    public static bool IsStore(string path) => path.StartsWith("shell:", StringComparison.OrdinalIgnoreCase);
+    public static bool Exists(string path) => IsStore(path) ? !Gone.Contains(path) : File.Exists(path) || Directory.Exists(path);
+
+    /// <summary>Store apps on the board that Start no longer lists. Kept in the layout in case they return.</summary>
+    public static HashSet<string> Gone = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Places apps installed since last time. The first call only takes note of what is there.</summary>
+    public bool Discover(IReadOnlyList<(string Name, string Id)> installed)
+    {
+        if (installed.Count == 0) return false;
+        var first = Installed.Count == 0;
+        var present = installed.Select(a => StorePrefix + a.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var gone = Tiles.SelectMany(t => t.Apps).Where(a => IsStore(a) && !present.Contains(a)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var changed = !gone.SetEquals(Gone);
+        Gone = gone;
+        foreach (var (name, id) in installed)
+        {
+            if (!Installed.Add(id)) continue;
+            changed = true;
+            if (first || Regex.IsMatch(name, "uninstall|readme|help|website|documentation|license|release notes", RegexOptions.IgnoreCase)) continue;
+            if (Tiles.Any(t => t.Apps.Any(a => Stem(a).Equals(name, StringComparison.OrdinalIgnoreCase)))) continue;
+            var path = StorePrefix + id;
+            Names[path] = name;
+            Inbox(path);
+        }
+        return changed;
+    }
+
+    public void Inbox(string path)
+    {
+        var inbox = Tiles.FirstOrDefault(t => t.Name == NewGroup);
+        if (inbox is null) Put(new Tile { Name = NewGroup, Apps = { path } }, 4, 0);
+        else inbox.Apps.Add(path);
+    }
+
+    /// <summary>Routes shortcuts that appeared since last time. Returns true when anything changed.</summary>
+    public bool Route(IReadOnlyList<string> shortcuts)
+    {
+        var changed = false;
+        foreach (var path in shortcuts.Where(p => !Seen.Contains(p)).ToList())
+        {
+            Seen.Add(path);
+            changed = true;
+
+            // An updated app replaces its old, now missing, shortcut where it already sits.
+            var replaced = false;
+            foreach (var tile in Tiles)
+            {
+                var i = tile.Apps.FindIndex(a => !Exists(a) && Stem(a).Equals(Stem(path), StringComparison.OrdinalIgnoreCase));
+                if (i >= 0) { tile.Apps[i] = path; replaced = true; }
+            }
+            // Already on the board, perhaps as the Start menu's entry for the same app.
+            if (replaced || Tiles.Any(t => t.Apps.Any(a => Stem(a).Equals(Stem(path), StringComparison.OrdinalIgnoreCase)))) continue;
+            Inbox(path);
+        }
+        return changed;
+    }
+
+    private static string Guess(IEnumerable<string> apps)
+    {
+        var names = apps.Select(Stem).ToList();
+        if (names.All(IsIde)) return "IDEs";
+        return names.All(n => n.StartsWith("Google")) ? "Google" : "Group";
+    }
+
+    private static bool IsIde(string name) =>
+        Regex.IsMatch(name, "IntelliJ|PyCharm|Antigravity|Visual Studio|GitHub Desktop|Unsloth");
+
+    /// <summary>First run: group what obviously belongs together, leave the rest as single tiles.</summary>
+    public static Board Seed(IReadOnlyList<string> shortcuts)
+    {
+        var board = new Board();
+        foreach (var s in shortcuts) board.Seen.Add(s);
+        var ides = shortcuts.Where(s => IsIde(Stem(s))).ToList();
+        var google = shortcuts.Where(s => Stem(s).StartsWith("Google")).ToList();
+
+        board.Put(new Tile { Kind = "clock", W = 2 }, 4, 0);
+        if (ides.Count > 0) board.Put(new Tile { Name = "IDEs", Apps = ides }, 4, 1);
+        if (google.Count > 0) board.Put(new Tile { Name = "Google", Apps = google, W = 2, H = 2 }, 6, 0);
+        var n = 0;
+        foreach (var s in shortcuts.Except(ides).Except(google))
+        {
+            board.Put(new Tile { Apps = { s } }, 4 + n % 4, 3 + n / 4);
+            n++;
+        }
+        return board;
+    }
+
+    private static readonly JsonSerializerOptions Json = new() { WriteIndented = true };
+
+    public static Board? Load(string file)
+    {
+        if (!File.Exists(file)) return null;
+        return Read(file) ?? Read(file + ".bak"); // the copy from before the last save
+    }
+
+    private static Board? Read(string file)
+    {
+        if (!File.Exists(file)) return null;
+        try
+        {
+            var board = JsonSerializer.Deserialize<Board>(File.ReadAllText(file), Json);
+            if (board is not null)
+            {
+                board.Repair();
+                board.Seen = new HashSet<string>(board.Seen, StringComparer.OrdinalIgnoreCase);
+                board.Installed = new HashSet<string>(board.Installed, StringComparer.OrdinalIgnoreCase);
+                board.Names = new Dictionary<string, string>(board.Names, StringComparer.OrdinalIgnoreCase);
+                board.Uses = new Dictionary<string, int>(board.Uses, StringComparer.OrdinalIgnoreCase);
+            }
+            return board;
+        }
+        catch (JsonException)
+        {
+            File.Copy(file, file + ".bad", true);
+            return null;
+        }
+    }
+
+    public bool Hinted { get; set; } // told once how to start editing
+    public Dictionary<string, int> Uses { get; set; } = new(StringComparer.OrdinalIgnoreCase); // launches, to rank search
+
+    /// <summary>What was there before a theme preview began; the file keeps this until "Keep".</summary>
+    [System.Text.Json.Serialization.JsonIgnore] public (Theme Theme, List<Theme> Mine, bool[] Toggles)? Held;
+
+    public (Theme Theme, List<Theme> Mine, bool[] Toggles) Snapshot() =>
+        (Theme, MyThemes.ToList(), new[] { Match.Wallpaper, Match.HideIcons, Match.Colors, Match.TaskbarIcons, Match.TaskbarColor, Match.Startup });
+
+    public void Restore((Theme Theme, List<Theme> Mine, bool[] Toggles) was)
+    {
+        (Theme, MyThemes) = (was.Theme, was.Mine.ToList());
+        var t = was.Toggles;
+        (Match.Wallpaper, Match.HideIcons, Match.Colors, Match.TaskbarIcons, Match.TaskbarColor, Match.Startup) = (t[0], t[1], t[2], t[3], t[4], t[5]);
+    }
+
+    // Values no DeskShelf would write (hand edits, another version) are put back in range.
+    private void Repair()
+    {
+        Tiles ??= new();
+        Seen ??= new();
+        Installed ??= new();
+        Names ??= new();
+        Uses ??= new();
+        MyThemes ??= new();
+        MyThemes.RemoveAll(t => t is null);
+        Theme ??= new();
+        Match ??= new();
+        Tiles.RemoveAll(t => t is null);
+        foreach (var t in Tiles)
+        {
+            t.Id ??= Guid.NewGuid().ToString("N")[..8];
+            t.Kind ??= "apps";
+            t.Name ??= "";
+            t.Apps = (t.Apps ?? new()).Where(a => !string.IsNullOrWhiteSpace(a)).ToList();
+            t.Options ??= new();
+            (t.W, t.H) = (Math.Clamp(t.W, 1, 6), Math.Clamp(t.H, 1, 5));
+            (t.X, t.Y) = (Math.Clamp(t.X, 0, 200), Math.Clamp(t.Y, 0, 200));
+            t.Page = Math.Clamp(t.Page, 0, MostPages - 1);
+            if (t.Home is { Length: < 2 }) t.Home = null;
+        }
+        Tiles.RemoveAll(t => t.Kind == "apps" && t.Apps.Count == 0);
+        Page = Math.Clamp(Page, 0, Tiles.Count == 0 ? 0 : Tiles.Max(t => t.Page));
+    }
+
+    public void Save(string file)
+    {
+        if (Held is not { } held) { Write(file); return; }
+        var shown = Snapshot();
+        Restore(held);
+        Write(file);
+        Restore(shown);
+    }
+
+    // Written beside the old one and swapped in, so a crash or power cut cannot leave half a layout.
+    private void Write(string file)
+    {
+        var fresh = file + ".new";
+        File.WriteAllText(fresh, JsonSerializer.Serialize(this, Json));
+        if (File.Exists(file)) File.Replace(fresh, file, file + ".bak");
+        else File.Move(fresh, file);
+    }
+
+    public static List<string> Shortcuts() =>
+        new[] { Environment.SpecialFolder.DesktopDirectory, Environment.SpecialFolder.CommonDesktopDirectory }
+            .SelectMany(f => Directory.EnumerateFiles(Environment.GetFolderPath(f)))
+            .Where(IsShortcut)
+            .OrderBy(Path.GetFileNameWithoutExtension, StringComparer.CurrentCultureIgnoreCase)
+            .ToList();
+
+    public static bool IsShortcut(string p) =>
+        p.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase) || p.EndsWith(".url", StringComparison.OrdinalIgnoreCase);
+}

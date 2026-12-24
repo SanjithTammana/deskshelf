@@ -1,0 +1,92 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  # Each kind of processor is built and tried on a real one of its kind.
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            runner: windows-latest
+          - arch: arm64
+            runner: windows-11-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Self test
+        shell: pwsh
+        run: |
+          dotnet publish -c Release -r win-${{ matrix.arch }} -p:SelfTest=true -o selftest/next
+          if ($LASTEXITCODE -ne 0) { throw 'the self test build failed' }
+          $test = Start-Process selftest/next/DeskShelf.exe -ArgumentList '--selftest', "`"$PWD/selftest/results`"" -PassThru
+          if (-not $test.WaitForExit(600000)) { $test.Kill(); throw 'the self test timed out' }
+          Get-Content selftest/results/selftest.txt
+          if (-not (Select-String -Path selftest/results/selftest.txt -SimpleMatch -CaseSensitive 'ALL PASSED')) { exit 1 }
+
+      - name: Build the file that is released, and try that exact file
+        shell: pwsh
+        env:
+          REF: ${{ github.ref }}
+        run: |
+          $version = if ($env:REF -match '^refs/tags/v(\d+\.\d+\.\d+)$') { $Matches[1] } else { '0.0.0' }
+          dotnet publish -c Release -r win-${{ matrix.arch }} -p:Version=$version -p:DebugType=none -o out
+          if ($LASTEXITCODE -ne 0) { throw 'the release build failed' }
+          $exe = "DeskShelf-$version-win-${{ matrix.arch }}.exe"
+          New-Item -ItemType Directory release | Out-Null
+          Copy-Item out/DeskShelf.exe "release/$exe"
+          $check = Start-Process "release/$exe" -ArgumentList '--check', "`"$PWD/check.txt`"" -PassThru
+          if (-not $check.WaitForExit(120000)) { $check.Kill(); throw 'the released file did not finish its check' }
+          if ($check.ExitCode -ne 0) { throw "the released file failed its check ($($check.ExitCode))" }
+          Get-Content check.txt
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-${{ matrix.arch }}
+          path: release/*.exe
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: selftest-${{ matrix.arch }}
+          path: |
+            selftest/results/*.txt
+            selftest/results/*.png
+
+  # The only job that may write, and it builds nothing.
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: release-*
+          merge-multiple: true
+      - name: Publish the release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          if ($env:TAG -notmatch '^v\d+\.\d+\.\d+$') { throw "not a version tag: $env:TAG" }
+          $files = Get-ChildItem DeskShelf-*.exe
+          if ($files.Count -ne 2) { throw "expected two programs, found $($files.Count)" }
+          $files | ForEach-Object { "$((Get-FileHash $_ -Algorithm SHA256).Hash.ToLower())  $($_.Name)" } | Set-Content SHA256SUMS.txt
+          gh release create $env:TAG $files SHA256SUMS.txt --repo $env:REPO --title "DeskShelf $($env:TAG.Substring(1))" --generate-notes

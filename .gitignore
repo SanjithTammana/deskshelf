@@ -1,0 +1,8 @@
+bin/
+*.user
+obj/
+/app/
+/selftest/
+/dist/
+*.log
+board.json*
