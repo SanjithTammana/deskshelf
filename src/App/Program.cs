@@ -167,6 +167,22 @@ internal static class Program
         _pending.Start();
     }
 
+    private static void RedrawPins(BoardWindow window)
+    {
+        var worker = new Thread(() =>
+        {
+            try
+            {
+                lock (Matching)
+                    if (!Closing.IsCancellationRequested) Match.ThemeTaskbar(window.Board, Paths.Data);
+            }
+            // Nothing may escape a thread of our own: that would end the program.
+            catch (Exception e) { Log.Write($"match taskbar: {e.GetType().Name} {e.HResult:X8}"); }
+        }) { IsBackground = true };
+        worker.SetApartmentState(ApartmentState.STA);
+        worker.Start();
+    }
+
     private static void ChangeWindows(BoardWindow window, bool restore)
     {
         try
@@ -260,6 +276,9 @@ internal static class Program
                 desktop.Renamed += (_, e) => Poke(e.FullPath);
                 desktop.Changed += (_, e) => Poke(e.FullPath);
             }
+
+        // Pins themed by an earlier version, or changed while DeskShelf was not running, are put right.
+        if (window.Board.Match is { Applied: true, TaskbarIcons: true }) RedrawPins(window);
 
         // Something newly pinned to the taskbar gets the theme's icon too.
         if (Directory.Exists(Match.TaskbarFolder))

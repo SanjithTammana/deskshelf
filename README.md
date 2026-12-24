@@ -105,7 +105,7 @@ Built-in themes, or your own colours, background and glass. Icons are redrawn in
 ## What it touches
 
 - **Network:** only for widgets you set up. Weather sends the chosen city's position to Open-Meteo (and what you type, while picking it); the agenda fetches your calendar link. No telemetry, no accounts, no update checks.
-- **Your apps' data:** app widgets read window titles, Windows' recent lists, and the local files named above, only to draw them. Clicking a recent item opens documents, folders and web addresses, never programs or scripts. They take numbers, times and names from Claude and Codex files, never what was said. Nothing is stored or sent.
+- **Your apps' data:** app widgets read window titles, Windows' recent lists, and the local files named above, only to draw them. Clicking a recent item opens a document, folder or web address, or hands a code file to its editor; it never runs a program or script. They take numbers, times and names from Claude and Codex files, never what was said. Nothing is stored or sent.
 - **Calendar link:** stored encrypted for your Windows account, and never logged.
 - **Files:** the program is in `%LOCALAPPDATA%\Programs\DeskShelf`; your layout, themes and the originals of anything changed are in `%LOCALAPPDATA%\DeskShelf`.
 - **Registry:** an entry so Windows lists it as installed, plus the appearance settings if you use *Make Windows match*. No services or scheduled tasks.

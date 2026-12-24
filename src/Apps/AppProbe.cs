@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using System.Collections.Concurrent;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -15,8 +16,9 @@ internal sealed record RecentItem(string Name, string Target);
 
 /// <summary>
 /// What a click on something another program listed may open. Those lists are written by other programs,
-/// so anything that would run rather than be read is refused, and so is anything that is not a web
-/// address or a full path (an option, or another kind of address).
+/// so nothing here may run one. Where Windows would pick what opens a file, only known kinds of document
+/// are let through; where the file goes to the app that listed it, anything but a program is. Anything
+/// that is not a web address or a full path (an option, another kind of address) is refused.
 /// </summary>
 internal static class Opening
 {
@@ -24,17 +26,34 @@ internal static class Opening
     {
         ".exe", ".com", ".bat", ".cmd", ".ps1", ".psm1", ".vbs", ".vbe", ".wsf", ".wsh", ".ws", ".msi", ".msp", ".scr", ".pif",
         ".cpl", ".hta", ".lnk", ".url", ".reg", ".jar", ".msc", ".inf", ".scf", ".appref-ms", ".application", ".settingcontent-ms",
-        ".diagcab", ".appinstaller", ".msix", ".msixbundle", ".appx", ".appxbundle", ".library-ms", ".search-ms", ".gadget", ".sct"
+        ".diagcab", ".appinstaller", ".msix", ".msixbundle", ".appx", ".appxbundle", ".library-ms", ".search-ms", ".gadget", ".sct",
+        ".chm", ".pyz", ".pyzw", ".jnlp", ".xbap", ".website"
     };
 
-    // Text to an editor, a program to Windows: these open only in an app that was named to take them.
-    private static readonly HashSet<string> Scripts = new(StringComparer.OrdinalIgnoreCase) { ".js", ".jse", ".py", ".pyw", ".rb", ".pl", ".sh", ".php", ".lua" };
+    // What Windows may be left to open: kinds of file that are read, not run. Code is not among them, as
+    // Windows runs some of it; code opens in its editor.
+    private static readonly HashSet<string> Documents = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".txt", ".md", ".log", ".csv", ".tsv", ".json", ".xml", ".yaml", ".yml", ".toml", ".ini", ".htm", ".html", ".svg",
+        ".pdf", ".doc", ".docx", ".odt", ".rtf", ".xls", ".xlsx", ".ods", ".ppt", ".pptx", ".odp", ".one", ".epub",
+        ".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp", ".tif", ".tiff", ".heic", ".ico", ".mp3", ".wav", ".flac", ".m4a", ".ogg",
+        ".mp4", ".mkv", ".mov", ".avi", ".webm", ".zip", ".7z", ".rar", ".psd", ".ai", ".xcf", ".blend", ".kra", ".fig", ".drawio", ".ipynb"
+    };
 
     private static readonly HashSet<string> Runners = new(StringComparer.OrdinalIgnoreCase)
     {
         "explorer", "cmd", "powershell", "pwsh", "wt", "windowsterminal", "conhost", "python", "pythonw", "py", "wscript",
-        "cscript", "mshta", "node", "bash", "wsl", "java", "javaw", "ruby", "perl", "rundll32", "regsvr32", "msiexec"
+        "cscript", "mshta", "node", "bash", "wsl", "java", "javaw", "ruby", "perl", "rundll32", "regsvr32", "msiexec",
+        "php", "lua", "sh", "deno", "bun", "tclsh", "wish", "rscript", "julia", "groovy", "dotnet",
+        "git-bash", "zsh", "fish", "nu", "busybox", "ipython", "pypy", "tsx", "ts-node", "msbuild", "make", "autohotkey"
     };
+
+    /// <summary>Whether a file can be handed to this program to be read: it is there, and does not run what it is given.</summary>
+    public static bool Editor(string? program) => program is not null && File.Exists(program)
+        && System.IO.Path.GetFileNameWithoutExtension(program) is var name
+        && !Runners.Contains(name) && !Runners.Contains(Version.Replace(name, "")); // python3.12 is python
+
+    private static readonly Regex Version = new(@"[-_.]?\d[\d._]*t?$");
 
     public static bool Allowed(string target, string? with)
     {
@@ -43,11 +62,10 @@ internal static class Opening
         {
             if (!System.IO.Path.IsPathFullyQualified(target)) return false;
             var full = System.IO.Path.GetFullPath(target); // drops the trailing dots and spaces Windows ignores
-            if (Directory.Exists(full)) return true;
+            // A share that does not answer would hold the click up, so those are judged by name alone.
+            if (!full.StartsWith(@"\\", StringComparison.Ordinal) && Directory.Exists(full)) return true;
             var kind = System.IO.Path.GetExtension(full);
-            if (Runs.Contains(kind)) return false;
-            var editor = with is not null && !Runners.Contains(System.IO.Path.GetFileNameWithoutExtension(with));
-            return editor || !Scripts.Contains(kind);
+            return !Runs.Contains(kind) && (Editor(with) || Documents.Contains(kind));
         }
         catch (Exception e) when (e is ArgumentException or IOException or NotSupportedException) { return false; }
     }

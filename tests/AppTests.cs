@@ -59,6 +59,19 @@ internal static class FakeApps
 
 internal static class AppTests
 {
+    private static List<string> Words(object node)
+    {
+        var found = new List<string>();
+        void Walk(object o)
+        {
+            if (o is System.Windows.Controls.TextBlock text) found.Add(text.Text);
+            if (o is System.Windows.DependencyObject d)
+                foreach (var child in System.Windows.LogicalTreeHelper.GetChildren(d)) Walk(child);
+        }
+        Walk(node);
+        return found;
+    }
+
     private static async Task Builder(Action<bool, string> check, BoardWindow window, string editor, string output)
     {
         var now = DateTime.Now;
@@ -89,10 +102,11 @@ internal static class AppTests
         window.Resize(2, 1);
         check(window.Drafting!.Blocks!.All(b => b.X + b.W <= 4 && b.Y + b.H <= 2) && window.Drafting.Blocks.Count == 2, "a smaller widget keeps what still fits");
         window.Resize(2, 2);
+        check(window.Drafting.Blocks.Count == 3, "and gets the rest back when there is room again");
         var before = window.Board.Tiles.Count;
         window.SaveWidget();
         var made = window.Board.Tiles.Last();
-        check(window.Board.Tiles.Count == before + 1 && made is { Kind: "custom", W: 2, H: 2 } && made.Blocks!.Count == 2, "saving puts the widget on the screen");
+        check(window.Board.Tiles.Count == before + 1 && made is { Kind: "custom", W: 2, H: 2 } && made.Blocks!.Count == 3, "saving puts the widget on the screen");
 
         window.Board.Save(Path.Combine(output, "custom.json"));
         var loaded = Board.Load(Path.Combine(output, "custom.json"))!.Tiles.Single(t => t.Kind == "custom");
@@ -101,11 +115,27 @@ internal static class AppTests
         window.BuildWidget(made);
         window.RemoveBlock(window.Drafting!.Blocks![0]);
         window.CloseOverlay();
-        check(made.Blocks!.Count == 2, "closing the builder leaves the widget as it was");
+        check(made.Blocks!.Count == 3, "closing the builder leaves the widget as it was");
         window.BuildWidget(made);
         window.RemoveBlock(window.Drafting!.Blocks![0]);
         window.SaveWidget();
-        check(made.Blocks!.Count == 1 && window.Board.Tiles.Count == before + 1, "editing changes the same widget");
+        check(made.Blocks!.Count == 2 && window.Board.Tiles.Count == before + 1, "editing changes the same widget");
+
+        var wall = new Tile { Kind = "custom", W = 1, H = 1, Page = made.Page, Blocks = new() };
+        window.Board.Put(wall, made.X + made.W, made.Y);
+        window.BuildWidget(made);
+        window.Resize(4, 4);
+        window.SaveWidget();
+        check(window.Drafting is not null && (made.W, made.H) == (2, 2) && made.Blocks!.Count == 2,
+            "a size with no room leaves the widget as it was and the builder open");
+        window.CloseOverlay();
+        window.Board.Tiles.Remove(wall);
+
+        var full = Widgets.BlockView(new Block { Source = Sources.System, Piece = "stat:memory", W = 2, H = 2 }, system);
+        var listed = Widgets.BlockView(new Block { Source = app, Piece = "list", W = 4, H = 3 }, Sources.Read(app, now));
+        var headline = Widgets.BlockView(new Block { Source = file, Piece = "headline", W = 4, H = 2 }, Sources.Read(file, now));
+        check(Words(full).Contains("memory") && Words(listed).Count > 0 && !Words(listed).Contains("…") && Words(headline).Count > 0 && !Words(headline).Contains("…"),
+            "a figure, a list and a headline draw what was read");
 
         var drawn = 0;
         foreach (var (w, h) in Widgets.Find("custom")!.Sizes)
@@ -150,10 +180,13 @@ internal static class AppTests
         File.AppendAllText(file, again.Replace("weather-app-1", "weather-app-2")[40..]);
         check(reader.Read(AppSources.ClaudeFolder, now).Tokens == today.Tokens + 803_000, "what is added later is counted when it is complete");
         var held = reader.Read(AppSources.ClaudeFolder, now).Tokens;
-        File.AppendAllText(file, "{\"usage\":\"" + new string('x', ClaudeReader.LongestLine + 100));
-        check(reader.Read(AppSources.ClaudeFolder, now).Tokens == held, "a very long line being written is not held in memory");
-        File.AppendAllText(file, "\"}\n" + again.Replace("weather-app-1", "weather-app-3"));
-        check(reader.Read(AppSources.ClaudeFolder, now).Tokens == held + 803_000, "and what follows it is still counted");
+        // A reply that would count, made longer than any line that is read.
+        var reply = again.Replace("weather-app-1", "weather-app-3").TrimEnd();
+        var huge = "{\"padding\":\"" + new string('x', ClaudeReader.LongestLine + 100) + "\"," + reply[1..];
+        File.AppendAllText(file, huge[..^10]);
+        check(reader.Read(AppSources.ClaudeFolder, now).Tokens == held, "a very long line being written waits");
+        File.AppendAllText(file, huge[^10..] + "\n" + again.Replace("weather-app-1", "weather-app-4"));
+        check(reader.Read(AppSources.ClaudeFolder, now).Tokens == held + 803_000, "it is passed over, and what follows is counted");
         check(reader.Read(AppSources.ClaudeFolder, now.AddDays(1)).Tokens == 0, "a new day starts from nothing");
         File.AppendAllText(file, "not json \"usage\"\n{\"usage\":1}\n{\"message\":{\"usage\":\"x\"},\"usage\":[]}\n");
         check(new ClaudeReader().Read(AppSources.ClaudeFolder, now).Tokens > 0, "damaged lines are passed over");
@@ -265,10 +298,15 @@ internal static class AppTests
         // ---- what a click may open ----
         var folder = AppSources.Home;
         var ide2 = Path.Combine(root, "pycharm64.exe");
+        var runner = Path.Combine(root, "explorer.exe");
+        foreach (var program in new[] { ide2, runner }) File.WriteAllText(program, "");
         check(Opening.Allowed("https://example.com", null) && Opening.Allowed(folder, null) && Opening.Allowed(Path.Combine(folder, "notes.txt"), null)
             && Opening.Allowed(Path.Combine(folder, "main.py"), ide2), "documents, folders and web addresses open, and code opens in its editor");
         check(new[] { "a.exe", "a.bat", "a.lnk", "a.ps1", "a.exe.", "a.exe " }.All(n => !Opening.Allowed(Path.Combine(folder, n), null) && !Opening.Allowed(Path.Combine(folder, n), ide2))
-            && !Opening.Allowed(Path.Combine(folder, "main.py"), null) && !Opening.Allowed(Path.Combine(folder, "a.js"), @"C:\Windows\explorer.exe")
+            && !Opening.Allowed(Path.Combine(folder, "main.py"), null) && !Opening.Allowed(Path.Combine(folder, "a.js"), runner)
+            && new[] { "a.chm", "a.pyz", "a.mjs", "a.unknown", "a.cs" }.All(n => !Opening.Allowed(Path.Combine(folder, n), null))
+            && !Opening.Allowed(Path.Combine(folder, "main.py"), Path.Combine(root, "moved-away.exe"))
+            && new[] { "python3.12.exe", "pythonw3.exe", "node22.exe", "git-bash.exe" }.All(n => { File.WriteAllText(Path.Combine(root, n), ""); return !Opening.Editor(Path.Combine(root, n)); })
             && !Opening.Allowed("-settings", ide2) && !Opening.Allowed("ms-settings:display", null) && !Opening.Allowed("file.txt", null)
             && !Opening.Allowed("::{20D04FE0-3AEA-1069-A2D8-08002B30309D}", null), "programs, scripts, options and other addresses are refused");
     }

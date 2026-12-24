@@ -15,6 +15,8 @@ internal sealed partial class BoardWindow
         public string Source = "";            // the source whose pieces are listed
         public string Find = "";
         public readonly Dictionary<string, Content?> Data = new();
+        public List<Block> Spare = new();     // set aside by a smaller size, back when there is room again
+        public int Round;                     // the app list on show; icons still loading for an older one stop
         public Grid Canvas = null!;
         public StackPanel Pieces = null!;
     }
@@ -113,28 +115,44 @@ internal sealed partial class BoardWindow
         if (_draft is null) return;
         var tile = _draft.Tile;
         (tile.W, tile.H) = (w, h);
-        // Blocks are pulled inside; one that then has no room of its own is dropped.
-        var blocks = tile.Blocks!.ToList();
+        // Blocks are pulled inside; one that then has no room of its own waits for a size that has.
+        var blocks = tile.Blocks!.Concat(_draft.Spare).ToList();
         tile.Blocks!.Clear();
+        _draft.Spare = new();
         foreach (var b in blocks)
         {
-            (b.W, b.H) = (Math.Min(b.W, w * 2), Math.Min(b.H, h * 2));
-            (b.X, b.Y) = (Math.Min(b.X, w * 2 - b.W), Math.Min(b.Y, h * 2 - b.H));
-            if (FreeAt(b, b.X, b.Y, b.W, b.H)) tile.Blocks.Add(b);
+            var c = Copy(b);
+            (c.W, c.H) = (Math.Min(c.W, w * 2), Math.Min(c.H, h * 2));
+            (c.X, c.Y) = (Math.Min(c.X, w * 2 - c.W), Math.Min(c.Y, h * 2 - c.H));
+            if (FreeAt(c, c.X, c.Y, c.W, c.H)) tile.Blocks.Add(c);
+            else _draft.Spare.Add(b);
         }
         ShowOverlay();
     }
 
+    // Where the widget cannot go at its size, the builder stays open with everything in it.
     internal void SaveWidget()
     {
         if (_draft is not { } draft) return;
-        _draft = null;
         var (made, existing) = (draft.Tile, draft.Existing);
-        if (existing is null || !Board.Tiles.Contains(existing)) { AddWidget("custom", made.W, made.H, blocks: made.Blocks); return; }
+        if (existing is null || !Board.Tiles.Contains(existing))
+        {
+            if (Board.Nearest(new Tile { W = made.W, H = made.H, Page = Board.Page }, (Board.Columns - made.W) / 2.0, 0) is null)
+            {
+                Notify("No room for that size on this page. Choose a smaller one.");
+                return;
+            }
+            _draft = null;
+            AddWidget("custom", made.W, made.H, blocks: made.Blocks);
+            return;
+        }
+        if ((existing.W, existing.H) != (made.W, made.H) && !Resize(existing, made.W, made.H))
+        {
+            Notify("No room here for that size. Choose another, or cancel and move the widget first.");
+            return;
+        }
         CloseOverlay();
         existing.Blocks = made.Blocks;
-        if ((existing.W, existing.H) != (made.W, made.H) && !Resize(existing, made.W, made.H))
-            Notify("Saved. There is no room to change its size here, so move it first.");
         Rebuild();
         Changed();
     }
@@ -273,6 +291,7 @@ internal sealed partial class BoardWindow
         placeholder.Visibility = draft.Find.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
         panel.Children.Add(new Grid { Children = { search, placeholder } });
         var list = new StackPanel();
+        var waiting = new List<(string Path, Image Picture)>();
 
         void Entry(string source, string name, string? icon, string note = "")
         {
@@ -285,8 +304,8 @@ internal sealed partial class BoardWindow
             }
             if (icon is not null && Board.Exists(icon))
             {
-                var picture = Look.Icon(icon, Look.Theme.Recolor, 16);
-                picture.Margin = new Thickness(0, 0, 8, 0);
+                var picture = new Image { Width = 16, Height = 16, Margin = new Thickness(0, 0, 8, 0) };
+                waiting.Add((icon, picture));
                 line.Children.Add(picture);
             }
             line.Children.Add(Look.Text(name, 10.5));
@@ -297,7 +316,9 @@ internal sealed partial class BoardWindow
 
         void Fill()
         {
+            var mine = ++draft.Round;
             list.Children.Clear();
+            waiting.Clear();
             var find = draft.Find.Trim();
             bool Matches(string name) => name.Contains(find, StringComparison.CurrentCultureIgnoreCase);
             if (find.Length == 0)
@@ -323,6 +344,23 @@ internal sealed partial class BoardWindow
                 Entry(Sources.App + path, Board.Stem(path), path, Board.Root.Newest.Contains(path) ? "new" : "");
                 if (seen.Count >= 40) break;
             }
+            var wanted = waiting.ToList();
+            var (mono, size) = (Look.Theme.Recolor, (int)Math.Round(16 * Icons.Scale));
+            var loader = new Thread(() =>
+            {
+                foreach (var (path, picture) in wanted)
+                {
+                    if (mine != draft.Round) return;
+                    try
+                    {
+                        var source = Icons.Get(path, mono, size, keep: false);
+                        Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background, () => picture.Source = source);
+                    }
+                    catch (Exception e) { Log.Write($"icon: {e.GetType().Name}"); }
+                }
+            }) { IsBackground = true };
+            loader.SetApartmentState(ApartmentState.STA);
+            loader.Start();
         }
 
         search.TextChanged += (_, _) =>

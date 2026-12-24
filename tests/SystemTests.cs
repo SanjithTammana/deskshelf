@@ -131,7 +131,14 @@ internal static class SystemTests
             File.Delete(other);
             File.Delete(ours);
             Match.ThemeTaskbar(new Board(), store);
-            var themed = Native.IconOf(link).File.StartsWith(store, StringComparison.OrdinalIgnoreCase);
+            var first = Native.IconOf(link).File;
+            var themed = first.StartsWith(store, StringComparison.OrdinalIgnoreCase);
+            Match.ThemeTaskbar(new Board(), store);
+            check(Native.IconOf(link).File == first, "a pin already in the theme is left alone");
+            Match.RestoreTaskbar(store);
+            Match.ThemeTaskbar(new Board(), store);
+            check(Native.IconOf(link).File is var again && again != first && File.Exists(again),
+                "a pin themed again gets a file name Explorer has not seen");
             Native.EditLink(link, target: Path.Combine(system, "charmap.exe"), icon: Native.IconOf(link).File);
             Match.RestoreTaskbar(store);
             check(themed && Native.ReadLink(link).Target.EndsWith("charmap.exe", StringComparison.OrdinalIgnoreCase) && Native.IconOf(link) == icon,

@@ -300,9 +300,12 @@ internal static class Match
             var ours = File.Exists(saved) && IsThemed(icon);
             if (!ours) File.Copy(link, saved, true); // new, or rewritten by an update
             if (!File.Exists(saved)) continue;
-            var themed = Path.Combine(icons, Hash($"{Path.GetFileName(link)}{t.Tile}{t.Ink}{t.Recolor}{File.GetLastWriteTimeUtc(saved).Ticks}") + ".ico");
-            if (ours && icon.Equals(themed, StringComparison.OrdinalIgnoreCase)) continue;
-            if (!File.Exists(themed)) Pins.WriteIcon(themed, new List<string> { saved }, t.Recolor);
+            var stem = Hash($"{Path.GetFileName(link)}{t.Tile}{t.Ink}{t.Recolor}{File.GetLastWriteTimeUtc(saved).Ticks}") + "-";
+            if (ours && File.Exists(icon) && string.Equals(Path.GetDirectoryName(icon), icons, StringComparison.OrdinalIgnoreCase)
+                && Path.GetFileName(icon).StartsWith(stem, StringComparison.OrdinalIgnoreCase)) continue;
+            // Explorer can go on showing the old picture for a file name it has seen, so each redraw gets a new one.
+            var themed = Path.Combine(icons, $"{stem}{DateTime.UtcNow.Ticks:x}.ico");
+            Pins.WriteIcon(themed, new List<string> { saved }, t.Recolor);
             EditLink(link, icon: themed);
             Refresh(link);
         }

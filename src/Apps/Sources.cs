@@ -54,8 +54,21 @@ internal static class Sources
         return content with { Stats = stats };
     }
 
-    // What all of the app's processes hold, as Task Manager's working set would add up.
+    private static readonly Dictionary<string, (long At, long Bytes)> Weighed = new(StringComparer.OrdinalIgnoreCase);
+
+    // Going through every process is costly, so each app is weighed once in a while.
     private static long MemoryOf(AppRef app)
+    {
+        var now = Environment.TickCount64;
+        lock (Weighed)
+            if (Weighed.TryGetValue(app.Path, out var last) && now - last.At < 15000) return last.Bytes;
+        var bytes = Weigh(app);
+        lock (Weighed) Weighed[app.Path] = (now, bytes);
+        return bytes;
+    }
+
+    // What all of the app's processes hold, as Task Manager's working set would add up.
+    private static long Weigh(AppRef app)
     {
         var store = app.AppId?.Contains('!') == true;
         if (!store && app.Exe is null) return 0;
@@ -79,7 +92,20 @@ internal static class Sources
 
     private static long _idle, _busy, _down, _up, _at;
 
+    private static readonly object Gate = new();
+    private static Content? _system;
+
+    // Rates are the change since the last reading, so every widget shares one reading.
     private static Content SystemContent(DateTime now)
+    {
+        lock (Gate)
+        {
+            if (_system is null || Environment.TickCount64 - _at >= 2000) _system = Measure(now);
+            return _system;
+        }
+    }
+
+    private static Content Measure(DateTime now)
     {
         var stats = new List<Item>
         {

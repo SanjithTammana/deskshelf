@@ -160,7 +160,7 @@ internal static partial class Widgets
         else if (tap.App is { } app) Start(app);
         else if (tap.Open is { } target)
         {
-            if (tap.With is { } program && File.Exists(program))
+            if (Opening.Editor(tap.With) && tap.With is { } program)
             {
                 try { Process.Start(new ProcessStartInfo(program) { ArgumentList = { target }, UseShellExecute = false })?.Dispose(); }
                 catch (Exception e) { Log.Write($"open: {e.GetType().Name} {e.HResult:X8}"); }
