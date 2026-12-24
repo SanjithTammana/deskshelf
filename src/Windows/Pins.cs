@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.ComTypes;
 using System.Windows;
 using System.Windows.Media;
@@ -34,6 +35,45 @@ internal static class Pins
         var inner = argument.Trim('"');
         return inner[..^((inner.Length - inner.TrimEnd('\\').Length) / 2)];
     }
+
+    // Takes a pinned button off the taskbar (and Start) the way an uninstaller is meant to. Deleting the
+    // shortcut file alone leaves the button behind. Call it while the file still exists.
+    public static void Unpin(string link)
+    {
+        try
+        {
+            var iid = new Guid("43826d1e-e718-42ee-bc55-a1e261c37bfe"); // IShellItem
+            SHCreateItemFromParsingName(Path.GetFullPath(link), IntPtr.Zero, ref iid, out var item);
+            try
+            {
+                var list = (IStartMenuPinnedList)new StartMenuPin();
+                list.RemoveFromList(item);
+                Marshal.ReleaseComObject(list);
+            }
+            finally { Marshal.Release(item); }
+        }
+        catch (Exception e) { Log.Write($"unpin failed: {e.GetType().Name} {e.HResult:X8}"); }
+    }
+
+    /// <summary>Unpins and deletes, and tells Windows the file has gone.</summary>
+    public static void Remove(string link)
+    {
+        Unpin(link);
+        try { File.Delete(link); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Log.Write($"remove shortcut: {e.GetType().Name}"); }
+        SHChangeNotify(0x4 /* deleted */, 0x5 /* a path */, link, IntPtr.Zero);
+    }
+
+    [ComImport, Guid("a2a9545d-a0c2-42b4-9708-a0b2badd77c8")] private class StartMenuPin { }
+
+    [ComImport, Guid("4CD19ADA-25A5-4A32-B3B7-347BEE5BE36B"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IStartMenuPinnedList { [PreserveSig] int RemoveFromList(IntPtr item); }
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode, PreserveSig = false)]
+    private static extern void SHCreateItemFromParsingName(string path, IntPtr context, ref Guid iid, out IntPtr item);
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    private static extern void SHChangeNotify(int what, int flags, string path, IntPtr other);
 
     // Windows only treats a shortcut as a pinnable app once it is in the Start menu.
     public static string StartFolder =>

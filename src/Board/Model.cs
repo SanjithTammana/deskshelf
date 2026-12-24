@@ -28,6 +28,7 @@ public sealed class Board
     public Theme Theme { get; set; } = new();
     public List<Theme> MyThemes { get; set; } = new();
     public MatchState Match { get; set; } = new();
+    public List<string> PinsToRestore { get; set; } = new(); // the arguments of pins an uninstall removed
     public Dictionary<string, string> Names { get; set; } = new(StringComparer.OrdinalIgnoreCase); // names of Store apps
     public HashSet<string> Installed { get; set; } = new(StringComparer.OrdinalIgnoreCase); // app ids already known
 

@@ -85,6 +85,7 @@ internal static class Program
         window.RestoreRequested = () => ApplyToWindows(window, restore: true);
         if (board.Route(Board.Shortcuts())) window.Rebuild();
         Installer.Retarget();
+        Installer.RestorePins(board, Path.Combine(Paths.Data, "pins"), Pins.StartFolder);
         board.Save(Paths.State);
         window.Show();
         Watch(window);
@@ -104,7 +105,8 @@ internal static class Program
             if (alone) Monitor.Exit(Matching);
         };
 
-        if (board.Match.Applied) ApplyToWindows(window); // keep it that way after a restart or an update
+        // keep it that way after a restart or an update, and bring it back after a reinstall
+        if (board.Match.Applied || board.Match.Resume) ApplyToWindows(window);
         else if (!board.Match.Offered)
         {
             board.Match.Offered = true;

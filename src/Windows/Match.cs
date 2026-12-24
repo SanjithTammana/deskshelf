@@ -17,6 +17,7 @@ public sealed class MatchState
     public Dictionary<string, string> OldAccent { get; set; } = new();
     public bool Startup { get; set; } = true;
     public bool Applied { get; set; }
+    public bool Resume { get; set; } // taken off by an uninstall, to be put back by the next install
     public bool Offered { get; set; } // the themes sheet has been shown once
 
     public string OldWallpaper { get; set; } = "";
@@ -67,6 +68,7 @@ internal static class Match
         Try("start menu", Pins.AddHome);
         Try("own pins", () => { if (on.TaskbarIcons) ThemeOwnPins(board, data, Pins.StartFolder); });
         Try("startup", () => Pins.SetStartup(on.Startup));
+        m.Resume = false;
         m.Applied = true;
     }
 
@@ -95,11 +97,17 @@ internal static class Match
         var ours = current.StartsWith(Path.Combine(data, "wallpapers"), StringComparison.OrdinalIgnoreCase);
         if (m.OldWallpaper.Length > 0 || ours) return;
         if (current.Length == 0) { m.OldWallpaper = NoPicture; return; }
+        KeepWallpaper(m, data, current);
+    }
+
+    // A copy, because Windows may overwrite the file it was showing. The picture on show can already be
+    // that copy (it was put back by an uninstall), and copying a file onto itself fails.
+    internal static void KeepWallpaper(MatchState m, string data, string current)
+    {
         if (!File.Exists(current)) return;
-        // A copy, because Windows may overwrite the file it was showing.
         Directory.CreateDirectory(data);
-        var copy = Path.Combine(data, "old-wallpaper" + (Path.GetExtension(current) is { Length: > 0 } e ? e : ".jpg"));
-        File.Copy(current, copy, true);
+        var copy = Path.GetFullPath(Path.Combine(data, "old-wallpaper" + (Path.GetExtension(current) is { Length: > 0 } e ? e : ".jpg")));
+        if (!copy.Equals(Path.GetFullPath(current), StringComparison.OrdinalIgnoreCase)) File.Copy(current, copy, true);
         m.OldWallpaper = copy;
     }
 
