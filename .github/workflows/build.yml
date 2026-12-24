@@ -1,0 +1,62 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+      - name: Build with the self test
+        run: dotnet publish -c Release -r win-x64 -p:SelfTest=true -o selftest/next
+      - name: Self test
+        shell: pwsh
+        run: |
+          $test = Start-Process selftest/next/DeskShelf.exe -ArgumentList '--selftest', "$PWD/selftest/results" -PassThru
+          if (-not $test.WaitForExit(600000)) { $test.Kill(); throw 'the self test timed out' }
+          Get-Content selftest/results/selftest.txt
+          if (-not (Select-String -Path selftest/results/selftest.txt -SimpleMatch 'ALL PASSED')) { exit 1 }
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: selftest
+          path: |
+            selftest/results/*.txt
+            selftest/results/*.png
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: test
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+      - name: Build and publish the release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          if ($env:TAG -notmatch '^v\d+\.\d+\.\d+$') { throw "not a version tag: $env:TAG" }
+          $version = $env:TAG.Substring(1)
+          foreach ($arch in 'x64', 'arm64') {
+            dotnet publish -c Release -r "win-$arch" -p:Version=$version -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -p:DebugType=none -o "out/$arch"
+            if ($LASTEXITCODE -ne 0) { throw "build failed for $arch" }
+            Copy-Item "out/$arch/DeskShelf.exe" "DeskShelf-$version-win-$arch.exe"
+          }
+          Get-FileHash DeskShelf-*.exe -Algorithm SHA256 | ForEach-Object { "$($_.Hash.ToLower())  $(Split-Path $_.Path -Leaf)" } | Set-Content SHA256SUMS.txt
+          gh release create $env:TAG "DeskShelf-$version-win-x64.exe" "DeskShelf-$version-win-arm64.exe" SHA256SUMS.txt --title "DeskShelf $version" --generate-notes
