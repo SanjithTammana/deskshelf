@@ -101,6 +101,9 @@ internal sealed class ScreenManager
 
     public void Send(Tile tile, BoardWindow from, BoardWindow to)
     {
+        // The menu that asked may have been opened before a monitor was unplugged.
+        bool Here(BoardWindow window) => window == _main || _windows.ContainsValue(window);
+        if (!Here(from) || !Here(to) || !from.Board.Tiles.Contains(tile)) return;
         var room = new Tile { W = tile.W, H = tile.H, Page = to.Board.Page };
         if (to.Board.Nearest(room, tile.X, tile.Y) is null) { from.Notify("There is no room on that screen's page."); return; }
         from.Board.Tiles.Remove(tile);
@@ -152,6 +155,6 @@ internal sealed class ScreenManager
         var now = Looks();
         if (now == _look) return;
         _look = now;
-        foreach (var window in _windows.Values) window.Rebuild();
+        foreach (var window in _windows.Values) window.Redraw();
     }
 }

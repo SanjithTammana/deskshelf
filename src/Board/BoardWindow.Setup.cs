@@ -13,6 +13,27 @@ internal sealed partial class BoardWindow
     {
         if (t.Kind == "weather") ChooseCity(t);
         else if (t.Kind == "agenda") ChooseCalendar(t);
+        else if (t.Kind == "bluetooth") ShowDevices();
+    }
+
+    private PairingView? _pairing; // open only while its panel is
+
+    public void ShowDevices()
+    {
+        // One radio, one panel: another monitor's widget opens it on the main screen.
+        if (_display is not null && Screens is { } all) { all.Main.ShowDevices(); return; }
+        Sheet(() =>
+        {
+            _pairing ??= new PairingView();
+            if (_pairing.View.Parent is ContentControl was) was.Content = null; // the panel was redrawn
+            return ("Bluetooth devices", _pairing.View, null);
+        });
+    }
+
+    private void EndPairing()
+    {
+        _pairing?.Dispose();
+        _pairing = null;
     }
 
     private static TextBox Field() => new()

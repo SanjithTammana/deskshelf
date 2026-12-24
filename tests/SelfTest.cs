@@ -43,7 +43,7 @@ internal static class SelfTest
                 var group = board.Tiles.First(t => t.Name == "IDEs");
                 var single = board.Tiles.First(t => t.Kind == "apps" && t.Apps.Count == 1);
 
-                window.Rest(group, BoardWindow.Centre(group));
+                window.Rest(group, window.Centre(group));
                 await Task.Delay(250);
                 Check(window.Open is null, "passing over a group does not open it at once");
                 await Task.Delay(400);
@@ -51,7 +51,7 @@ internal static class SelfTest
                 await Task.Delay(200);
                 Snapshot(window.Surface, Path.Combine(output, "open.png"));
 
-                var start = BoardWindow.Centre(group);
+                var start = window.Centre(group);
                 window.Press(group, start, null);
                 window.Move(new Point(start.X + 5, start.Y + 3));
                 Check(window.Open == group, "a slightly shaky press is not yet a drag");
@@ -65,13 +65,13 @@ internal static class SelfTest
                 window.Rest(group, empty);
                 await Task.Delay(400);
                 Check(window.Open is null, "no panel right after a drop");
-                Check(Vector.Subtract((Vector)BoardWindow.Centre(group), (Vector)start).Length > 300, "the group moved");
+                Check(Vector.Subtract((Vector)window.Centre(group), (Vector)start).Length > 300, "the group moved");
 
                 // the open group covers its tile; where the press lands decides what a drag takes
                 async Task<Point> Reopen()
                 {
                     window.Away(group);
-                    var spot = BoardWindow.Centre(group);
+                    var spot = window.Centre(group);
                     window.Rest(group, spot);
                     await Task.Delay(600);
                     return spot;
@@ -83,7 +83,7 @@ internal static class SelfTest
                 window.PressOpen(group, group.Apps[0], here);
                 window.Move(start);
                 window.Release(start);
-                Check(group.Apps.Count == held && (BoardWindow.Centre(group) - start).Length < 80, "dragging from where the pointer rested moves the whole group");
+                Check(group.Apps.Count == held && (window.Centre(group) - start).Length < 80, "dragging from where the pointer rested moves the whole group");
                 here = await Reopen();
                 window.PressOpen(group, null, new Point(here.X, window.OpenBounds.Top + 14));
                 window.Move(new Point(empty.X, window.OpenBounds.Top + 14));
@@ -98,28 +98,28 @@ internal static class SelfTest
                 window.Release(start);
                 Check(!group.Apps.Contains(taken) && board.Tiles.Any(t => t.Apps.SequenceEqual(new[] { taken })), "moving to another app first, then dragging, takes that app out");
                 window.Away(group);
-                window.Rest(group, BoardWindow.Centre(group) + new Vector(group.W * 52 - 14, group.H * 52 - 14));
+                window.Rest(group, window.Centre(group) + new Vector(group.W * 52 - 14, group.H * 52 - 14));
                 await Task.Delay(600);
                 Check(window.Open is null, "resting on the resize corner does not open the group");
 
-                window.Press(single, BoardWindow.Centre(single), single.Apps[0]);
+                window.Press(single, window.Centre(single), single.Apps[0]);
                 var other = board.Tiles.First(t => t != single && t.Kind == "apps" && t.Apps.Count == 1);
-                var over = BoardWindow.Centre(other);
+                var over = window.Centre(other);
                 window.Press(other, over, other.Apps[0]);
-                window.Move(BoardWindow.Centre(group));
-                window.Release(BoardWindow.Centre(group));
+                window.Move(window.Centre(group));
+                window.Release(window.Centre(group));
                 Check(!board.Tiles.Contains(other) && group.Apps.Count > 1, "dropping a tile on a group joins it");
 
                 var clock = board.Tiles.First(t => t.Kind == "clock");
-                var onClock = BoardWindow.Centre(clock);
-                window.Press(single, BoardWindow.Centre(single), single.Apps[0]);
+                var onClock = window.Centre(clock);
+                window.Press(single, window.Centre(single), single.Apps[0]);
                 window.Move(onClock);
                 window.Release(onClock);
                 Check(board.Tiles.All(t => board.Free(t, t.X, t.Y, t.W, t.H)), "no tiles overlap");
 
                 var pulled = group.Apps[^1];
                 var count = group.Apps.Count;
-                window.Pull(group, pulled, BoardWindow.Centre(group));
+                window.Pull(group, pulled, window.Centre(group));
                 var far = new Point(window.Width - 150, window.Height - 150);
                 window.Move(far);
                 window.Release(far);
@@ -129,7 +129,7 @@ internal static class SelfTest
                 (group.W, group.H) = (1, 1);
                 (group.X, group.Y) = Enumerable.Range(0, board.Columns).SelectMany(x => Enumerable.Range(0, board.Rows).Select(y => (x, y))).First(p => board.Free(group, p.x, p.y, 2, 2));
                 window.Rebuild();
-                var corner = BoardWindow.Centre(group) - new Vector(group.W * 52 - 16, group.H * 52 - 16);
+                var corner = window.Centre(group) - new Vector(group.W * 52 - 16, group.H * 52 - 16);
                 window.Press(group, corner, null, grip: true);
                 var bigger = new Point(corner.X + 180, corner.Y + 180);
                 window.Move(bigger);
@@ -148,7 +148,7 @@ internal static class SelfTest
 
                 window.Rebuild();
                 var moving = board.Tiles.First(t => t.Kind == "apps");
-                var from = BoardWindow.Centre(moving);
+                var from = window.Centre(moving);
                 window.Press(moving, from, null);
                 var frames = 0;
                 var watch = Stopwatch.StartNew();
@@ -235,7 +235,7 @@ internal static class SelfTest
                 var onBoard = window.Surface.Children.OfType<Border>().Select(b => new Rect(Canvas.GetLeft(b), Canvas.GetTop(b), b.Width, b.Height)).Where(r => !double.IsNaN(r.Width)).ToList();
                 board.Tiles.Add(new Tile { X = 0, Y = 0 });
                 board.Tiles.Add(new Tile { X = board.Columns - 1, Y = board.Rows - 1 });
-                var (topLeft, bottomRight) = (BoardWindow.Centre(board.Tiles[^2]), BoardWindow.Centre(board.Tiles[^1]));
+                var (topLeft, bottomRight) = (window.Centre(board.Tiles[^2]), window.Centre(board.Tiles[^1]));
                 board.Tiles.RemoveRange(board.Tiles.Count - 2, 2);
                 Check(Math.Abs(topLeft.X - (window.Width - bottomRight.X)) <= 1 && Math.Abs(topLeft.Y - (window.Height - bottomRight.Y)) <= 1, $"equal margins left and right ({topLeft.X - 46:F0}/{window.Width - bottomRight.X - 46:F0}), top and bottom ({topLeft.Y - 46:F0}/{window.Height - bottomRight.Y - 46:F0})");
                 lines.Add($"INFO editing before panel tests: {window.Editing}");
@@ -358,12 +358,12 @@ internal static class SelfTest
                 Snapshot(window.Surface, Path.Combine(output, "edit.png"));
                 var before = board.Tiles.Count;
                 var still = board.Tiles.First(t => t.Kind == "apps");
-                window.Press(still, BoardWindow.Centre(still), null);
-                window.Release(BoardWindow.Centre(still));
+                window.Press(still, window.Centre(still), null);
+                window.Release(window.Centre(still));
                 Check(window.Open is null && board.Tiles.Count == before, "tapping in edit mode opens nothing");
 
                 var battery = board.Tiles.First(t => t.Kind == "battery");
-                var grab = BoardWindow.Centre(battery) + new Vector(34, 34);
+                var grab = window.Centre(battery) + new Vector(34, 34);
                 window.Press(battery, grab, null, grip: true);
                 window.Move(new Point(grab.X + 100, grab.Y));
                 window.Release(new Point(grab.X + 100, grab.Y));
@@ -461,7 +461,7 @@ internal static class SelfTest
                 window.GoTo(7);
                 Check(board.Page == 1, "turning past the last page stays on it");
                 window.GoTo(0);
-                window.Press(one, BoardWindow.Centre(one), null);
+                window.Press(one, window.Centre(one), null);
                 window.Move(new Point(window.Width - 5, 300));
                 window.CarryOver(1);
                 Check(board.Page == 1 && one.Page == 1, "a tile held at the edge is carried to the next page");
@@ -504,14 +504,14 @@ internal static class SelfTest
                 var under = board.Put(new Tile { Apps = { shortcuts[1] } }, 3, 0);
                 board.Put(new Tile { Page = 1, Apps = { shortcuts[2] } }, 0, 0);
                 window.Rebuild();
-                window.Press(grabbed, BoardWindow.Centre(grabbed), null);
-                window.Move(BoardWindow.Centre(under));
+                window.Press(grabbed, window.Centre(grabbed), null);
+                window.Move(window.Centre(under));
                 window.GoTo(1);
                 window.Move(new Point(600, 400));
                 window.Release(new Point(600, 400));
                 Check(grabbed.Page == 0 && (grabbed.X, grabbed.Y) == (0, 0) && under.Apps.Count == 1 && board.Tiles.Count == 3, "turning the page mid-drag lets go without moving or merging anything");
                 window.GoTo(0);
-                window.Press(grabbed, BoardWindow.Centre(grabbed), null);
+                window.Press(grabbed, window.Centre(grabbed), null);
                 window.Move(new Point(600, 400));
                 board.Tiles.Remove(grabbed);
                 window.Rebuild();
@@ -538,6 +538,7 @@ internal static class SelfTest
                 ScreenTests.Run(Check, output, shortcuts);
                 await AppTests.Run(Check, output);
                 await StressTests.Run(Check, output, shortcuts[0]);
+                await BreakTests.Run(Check, output, shortcuts);
 
                 // while the person works: nothing of the test is on screen, and an app is never covered
                 var shown = Application.Current.Windows.OfType<Window>().Select(w => new System.Windows.Interop.WindowInteropHelper(w).Handle).Where(h => h != IntPtr.Zero).ToList();

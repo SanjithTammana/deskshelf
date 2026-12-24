@@ -16,7 +16,7 @@ namespace DeskShelf;
 internal sealed partial class BoardWindow : Window
 {
     private const double P = Look.Cell + Look.Gap, Pad = 16, BarSpace = 56;
-    private static double _padX = Pad, _padY = Pad; // where the grid starts, so both sides match
+    private double _padX = Pad, _padY = Pad; // where the grid starts, so both sides match; each screen has its own
 
     private readonly string _file;
     private readonly Canvas _canvas = new();
@@ -110,8 +110,26 @@ internal sealed partial class BoardWindow : Window
             level.Start(Dispatcher);
         };
 
-        if (display is null) Reflow(SystemParameters.WorkArea);
-        else MoveTo(display);
+        if (display is not null) MoveTo(display);
+        else if (DeskShelf.Display.Connected().FirstOrDefault(d => d.Primary) is { } primary) Follow(primary);
+        else Reflow(SystemParameters.WorkArea);
+    }
+
+    private Display? _main; // the monitor the main screen's board was last laid on
+
+    /// <summary>Lays the main screen's board on the main monitor. False when it is already there.</summary>
+    /// <remarks>Measured from the monitor: Windows' own work area is read with the scale in force at sign-in,
+    /// which is wrong once a monitor with another scale has become the main one.</remarks>
+    public bool Follow(Display primary)
+    {
+        var (work, scale) = (primary.Work, primary.Scale);
+        if (_main == primary && _canvas.Children.Count > 0 && Covers(work)) return false;
+        _main = primary;
+        var handle = new WindowInteropHelper(this).EnsureHandle();
+        // Twice: the first move may change the window's scale, which changes its size under it.
+        for (var i = 0; i < 2; i++) SetWindowPos(handle, IntPtr.Zero, (int)work.X, (int)work.Y, (int)work.Width, (int)work.Height, 0x4 | 0x10);
+        Reflow(new Rect(work.X / scale, work.Y / scale, work.Width / scale, work.Height / scale));
+        return true;
     }
 
     /// <summary>Puts this window over another monitor's work area. Placed in pixels, because monitors may be
@@ -138,6 +156,7 @@ internal sealed partial class BoardWindow : Window
         Collapse();
         Abandon();
         _search?.Dismiss();
+        EndPairing();
         _canvas.Children.Clear();
         _views.Clear();
         _widgets.Clear();
@@ -157,7 +176,8 @@ internal sealed partial class BoardWindow : Window
         {
             (Left, Top, Width, Height) = (work.Left, work.Top, work.Width, work.Height);
             _place = work.Location;
-            _monitor = new System.Windows.Size(SystemParameters.PrimaryScreenWidth, SystemParameters.PrimaryScreenHeight);
+            _monitor = _main is { } m ? new System.Windows.Size(m.Bounds.Width / m.Scale, m.Bounds.Height / m.Scale)
+                : new System.Windows.Size(SystemParameters.PrimaryScreenWidth, SystemParameters.PrimaryScreenHeight);
         }
         Board.Columns = (int)((work.Width - Pad * 2 + Look.Gap) / P);
         Board.Rows = (int)((work.Height - Pad * 2 - BarSpace + Look.Gap) / P);
@@ -174,11 +194,36 @@ internal sealed partial class BoardWindow : Window
             var home = new[] { t.X, t.Y, t.Page, t.W, t.H };
             if (Board.Settle(t, t.X, t.Y)) t.Home = home;
         }
+        Redraw();
+    }
+
+    /// <summary>A redraw the person did not ask for (a screen changed, an app arrived): what they were typing
+    /// in an open panel stays.</summary>
+    public void Redraw()
+    {
+        var before = _overlay is null ? new List<TextBox>() : Boxes(_overlay).ToList();
+        var typed = before.Select(b => (b.Text, Focused: b.IsKeyboardFocused)).ToList();
         Rebuild();
+        if (_overlay is null || typed.Count == 0) return;
+        var after = Boxes(_overlay).ToList();
+        if (after.Count != typed.Count) return;
+        foreach (var (box, was) in after.Zip(typed))
+        {
+            if (box.Text != was.Text) (box.Text, box.CaretIndex) = (was.Text, was.Text.Length);
+            if (was.Focused) box.Focus();
+        }
+    }
+
+    private static IEnumerable<TextBox> Boxes(DependencyObject node)
+    {
+        if (node is TextBox box) yield return box;
+        foreach (var child in LogicalTreeHelper.GetChildren(node))
+            if (child is DependencyObject d)
+                foreach (var deeper in Boxes(d)) yield return deeper;
     }
 
     public Panel Surface => _canvas;
-    public static Point Centre(Tile t) => new(_padX + t.X * P + Size(t.W) / 2, _padY + t.Y * P + Size(t.H) / 2);
+    public Point Centre(Tile t) => new(_padX + t.X * P + Size(t.W) / 2, _padY + t.Y * P + Size(t.H) / 2);
     private static double Size(int cells) => cells * Look.Cell + (cells - 1) * Look.Gap;
 
     // Escape or a click on empty space steps out one level.
@@ -431,7 +476,7 @@ internal sealed partial class BoardWindow : Window
         _dwell.Start();
     }
 
-    private static bool OnGrip(Tile t, Point at)
+    private bool OnGrip(Tile t, Point at)
     {
         var corner = Centre(t) + new Vector(Size(t.W) / 2, Size(t.H) / 2);
         return at.X > corner.X - 26 && at.Y > corner.Y - 26;

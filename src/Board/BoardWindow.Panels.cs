@@ -66,6 +66,7 @@ internal sealed partial class BoardWindow
     private void Sheet(Func<(string, FrameworkElement, FrameworkElement?)> make, bool side = false)
     {
         _asked++;
+        EndPairing();
         Collapse();
         if (!side) CloseOverlay(); // moving on to another panel drops an unkept preview
         (_sheet, _side, _scroller, _spot, _scroll) = (make, side, null, null, 0);
@@ -88,6 +89,7 @@ internal sealed partial class BoardWindow
         }
         if (_overlay is not null) _canvas.Children.Remove(_overlay);
         (_overlay, _sheet, _scroller) = (null, null, null);
+        EndPairing();
         if (was is null) return;
         Rebuild();
         if (Board.Match.Applied && !Simulating) MatchRequested?.Invoke();
@@ -391,7 +393,7 @@ internal sealed partial class BoardWindow
 
         var body = new StackPanel { Width = 460 };
         body.Children.Add(search);
-        var list = new ScrollViewer { Content = results, Height = Math.Min(360, Height - 320), VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Margin = new Thickness(0, 8, 0, 0) };
+        var list = new ScrollViewer { Content = results, Height = Math.Max(120, Math.Min(360, Height - 320)), VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Margin = new Thickness(0, 8, 0, 0) };
         list.Resources[typeof(System.Windows.Controls.Primitives.ScrollBar)] = Look.ScrollStyle();
         body.Children.Add(list);
         body.Children.Add(browse);

@@ -26,6 +26,7 @@ internal static partial class Widgets
         new("media", "Now playing", new[] { (2, 1), (3, 1), (4, 1), (2, 2) }, 1),
         new("weather", "Weather", new[] { (1, 1), (2, 1), (2, 2), (4, 2) }, 2),
         new("agenda", "Agenda", new[] { (2, 1), (2, 2), (3, 3), (4, 2) }, 1),
+        new("bluetooth", "Bluetooth", new[] { (1, 1), (2, 1), (2, 2), (3, 2), (3, 3) }, 2),
         // One for any program on the computer, and one for any program that writes a widget file.
         new("app", "App", AppSizes, 2),
         new("feed", "Widget file", AppSizes, 2),
@@ -47,6 +48,7 @@ internal static partial class Widgets
         "media" => Media(),
         "weather" => Weather(t, setUp),
         "agenda" => Agenda(t, setUp),
+        "bluetooth" => Bluetooth(t, setUp),
         "app" => AppWidget(t),
         "custom" => CustomWidget(t),
         "feed" => FeedWidget(t),

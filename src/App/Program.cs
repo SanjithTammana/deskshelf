@@ -136,9 +136,8 @@ internal static class Program
         {
             settle.Stop();
             screens.Sync(); // monitors plugged in or out, or rearranged
-            var work = SystemParameters.WorkArea;
-            if (work.Width < 600 || work == new Rect(window.Left, window.Top, window.Width, window.Height)) return;
-            window.Reflow(work);
+            var primary = Display.Connected().FirstOrDefault(d => d.Primary);
+            if (primary is null || primary.Work.Width / primary.Scale < 600 || !window.Follow(primary)) return;
             window.Board.Save(Paths.State);
             if (window.Board.Match.Applied) ApplyToWindows(window); // the wallpaper is drawn to size
         };
@@ -150,6 +149,8 @@ internal static class Program
             if (e.Category == Microsoft.Win32.UserPreferenceCategory.Locale) System.Globalization.CultureInfo.CurrentCulture.ClearCachedData();
         };
         Microsoft.Win32.SystemEvents.DisplaySettingsChanged += (_, _) => Changed();
+        // Windows can move windows over a sleep without saying the screens changed.
+        Microsoft.Win32.SystemEvents.PowerModeChanged += (_, e) => { if (e.Mode == Microsoft.Win32.PowerModes.Resume) Changed(); };
         Microsoft.Win32.SystemEvents.UserPreferenceChanged += (_, e) => { if (e.Category == Microsoft.Win32.UserPreferenceCategory.Desktop) Changed(); };
     }
 
@@ -214,7 +215,7 @@ internal static class Program
             window.Dispatcher.BeginInvoke(() =>
             {
                 window.Board.Save(Paths.State);
-                window.Rebuild();
+                window.Redraw();
             });
         }
         // Nothing may escape a thread of our own: that would end the program.
@@ -267,7 +268,7 @@ internal static class Program
             settle.Stop();
             window.Board.Route(Board.Shortcuts());
             Icons.Forget();
-            window.Rebuild();
+            window.Redraw();
             window.Board.Save(Paths.State);
         };
         void Poke(string path)
@@ -316,7 +317,7 @@ internal static class Program
                 {
                     if (!window.Board.Discover(installed)) return;
                     window.Board.Save(Paths.State);
-                    window.Rebuild();
+                    window.Redraw();
                 });
                 if (startChanged.WaitOne(TimeSpan.FromMinutes(3))) Thread.Sleep(5000); // let the installer finish
             }

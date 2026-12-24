@@ -22,7 +22,7 @@ internal static class Look
         // With the wallpaper switch off after applying, show the person's own Windows wallpaper.
         var own = board.Match.Applied && !board.Match.Wallpaper ? Wallpaper.Current() : "";
         var (w, h) = Wallpaper.Screen;
-        var key = own.Length > 0 ? own : $"{t.Back1}{t.Back2}{t.Accent}{t.Ink}{t.Pattern}{t.Photo}{w}x{h}";
+        var key = own.Length > 0 ? $"{own}{w}x{h}" : $"{t.Back1}{t.Back2}{t.Accent}{t.Ink}{t.Pattern}{t.Photo}{w}x{h}";
         if (key == _scene && Backdrop is not null) return;
         Backdrop = own.Length > 0 && File.Exists(own) ? Wallpaper.Render(t with { Pattern = "Photo", Photo = own }, w, h) : Wallpaper.Render(t, w, h);
         Frosted = Wallpaper.Frost(Backdrop);

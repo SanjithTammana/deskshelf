@@ -28,8 +28,7 @@ internal sealed record Display(string Id, string Model, Rect Bounds, Rect Work, 
     public static void Place(Window window, Point pixel, Func<Rect, Size, double, Point> where)
     {
         var all = Connected();
-        if (all.FirstOrDefault(d => d.Bounds.Contains(pixel)) is not { } on) on = all.FirstOrDefault()!;
-        if (on is null) return;
+        if (Under(all, pixel) is not { } on) return;
         var handle = new System.Windows.Interop.WindowInteropHelper(window).Handle;
         // There first: a monitor with another scale changes the window's size.
         SetWindowPos(handle, IntPtr.Zero, (int)on.Work.X, (int)on.Work.Y, 0, 0, 0x1 | 0x4 | 0x10);
@@ -38,6 +37,11 @@ internal sealed record Display(string Id, string Model, Rect Bounds, Rect Work, 
         var at = where(on.Work, new Size(box.Right - box.Left, box.Bottom - box.Top), on.Scale);
         SetWindowPos(handle, IntPtr.Zero, (int)at.X, (int)at.Y, 0, 0, 0x1 | 0x4 | 0x10);
     }
+
+    // A screen's right and bottom edges belong to its neighbour, which Rect.Contains does not know.
+    internal static Display? Under(IReadOnlyList<Display> all, Point pixel) =>
+        all.FirstOrDefault(d => pixel.X >= d.Bounds.Left && pixel.X < d.Bounds.Right && pixel.Y >= d.Bounds.Top && pixel.Y < d.Bounds.Bottom)
+        ?? all.FirstOrDefault();
 
     public static Point Pointer => GetCursorPos(out var p) ? new Point(p.X, p.Y) : default;
 
