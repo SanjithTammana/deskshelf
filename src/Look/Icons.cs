@@ -36,7 +36,7 @@ internal static class Icons
             Sources.TryGetValue((path, mono), out source);
         }
 
-        var custom = Path.Combine(AppContext.BaseDirectory, "glyphs", Board.Stem(path) + ".png");
+        var custom = Path.Combine(Paths.Data, "glyphs", Board.Stem(path) + ".png");
         ImageSource result;
         if (mono && File.Exists(custom)) result = new BitmapImage(new Uri(custom));
         else

@@ -1,6 +1,6 @@
+using static DeskShelf.Native;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
-using System.Security.Cryptography;
 using System.Text;
 using Microsoft.Win32;
 
@@ -13,7 +13,6 @@ namespace DeskShelf;
 internal sealed class RunningIcons
 {
     private const string Prefix = "DeskShelf.Icon.";
-    private const int Command = 2, IconResource = 3, DisplayName = 4, Id = 5;
 
     private sealed record Done(string? Original, string Source, string Key, string Relaunch, string Name, string Icon);
 
@@ -24,7 +23,7 @@ internal sealed class RunningIcons
     private readonly string _folder;
     private volatile bool _stopped;
 
-    public RunningIcons(string data) => _folder = Path.Combine(data, "running-icons");
+    public RunningIcons() => _folder = Path.Combine(Paths.Data, "running-icons");
 
     public void Start(BoardWindow window)
     {
@@ -61,14 +60,14 @@ internal sealed class RunningIcons
             }
 
             var theme = board.Theme;
-            var look = Hash(theme.Tile + theme.Ink + theme.Recolor);
+            var look = Match.Hash(theme.Tile + theme.Ink + theme.Recolor);
             (HashSet<string> Files, bool Explorer, string Text, List<string> Ours)? pins = null;
             foreach (var h in AppWindows())
             {
                 if (_refused.Contains(h) || (_left.TryGetValue(h, out var again) && Environment.TickCount64 < again)) continue;
                 try
                 {
-                    var current = Get(h, Id);
+                    var current = WindowProperty(h, AppModelId);
                     var ours = current?.StartsWith(Prefix, StringComparison.Ordinal) == true;
                     _done.TryGetValue(h, out var done);
                     if (done is not null && ours && done.Icon.EndsWith(look + ".ico", StringComparison.Ordinal)) continue;
@@ -101,7 +100,7 @@ internal sealed class RunningIcons
                     }
 
                     Directory.CreateDirectory(_folder);
-                    var icon = Path.Combine(_folder, $"{Hash(key!)}-{look}.ico");
+                    var icon = Path.Combine(_folder, $"{Match.Hash(key!)}-{look}.ico");
                     if (!File.Exists(icon)) Pins.WriteIcon(icon, new List<string> { source }, theme.Recolor);
                     var original = done is not null ? done.Original : ours ? null : current;
                     Apply(h, ButtonId(key!, look, (pins ??= Pinned()).Ours), relaunch!, name!, icon);
@@ -121,28 +120,28 @@ internal sealed class RunningIcons
     // A button pinned from a themed one keeps the pin's identity, so the two stay together.
     internal static string ButtonId(string key, string look, List<string> pinned)
     {
-        var app = Prefix + Hash(key);
+        var app = Prefix + Match.Hash(key);
         return pinned.FirstOrDefault(id => id.StartsWith(app, StringComparison.Ordinal)) ?? $"{app}.{look}";
     }
 
     internal static void Apply(IntPtr window, string id, string relaunch, string name, string icon)
     {
-        Set(window, Id, null); // setting it again makes the taskbar read the new icon
-        Set(window, Command, relaunch);
-        Set(window, DisplayName, name);
-        Set(window, IconResource, icon + ",0");
-        Set(window, Id, id);
+        SetWindowProperty(window, AppModelId, null); // setting it again makes the taskbar read the new icon
+        SetWindowProperty(window, RelaunchCommand, relaunch);
+        SetWindowProperty(window, RelaunchName, name);
+        SetWindowProperty(window, RelaunchIcon, icon + ",0");
+        SetWindowProperty(window, AppModelId, id);
     }
 
     internal static void Release(IntPtr window, string? original)
     {
-        Set(window, Id, string.IsNullOrEmpty(original) ? null : original);
-        Set(window, IconResource, null);
-        Set(window, Command, null);
-        Set(window, DisplayName, null);
+        SetWindowProperty(window, AppModelId, string.IsNullOrEmpty(original) ? null : original);
+        SetWindowProperty(window, RelaunchIcon, null);
+        SetWindowProperty(window, RelaunchCommand, null);
+        SetWindowProperty(window, RelaunchName, null);
     }
 
-    internal static string? Identity(IntPtr window) => Get(window, Id);
+    internal static string? Identity(IntPtr window) => WindowProperty(window, AppModelId);
 
     private void Clear()
     {
@@ -151,7 +150,7 @@ internal sealed class RunningIcons
         {
             try
             {
-                if (Get(h, Id)?.StartsWith(Prefix, StringComparison.Ordinal) == true) Release(h, _done.GetValueOrDefault(h)?.Original);
+                if (WindowProperty(h, AppModelId)?.StartsWith(Prefix, StringComparison.Ordinal) == true) Release(h, _done.GetValueOrDefault(h)?.Original);
             }
             catch (Exception e) { Log.Write($"running icons: restore: {e.GetType().Name} {e.HResult:X8}"); }
         }
@@ -169,7 +168,7 @@ internal sealed class RunningIcons
             if (!IsWindowVisible(h) || GetWindowTextLength(h) == 0) return true;
             var style = (long)GetWindowLongPtr(h, -20);
             var forced = (style & 0x40000) != 0; // WS_EX_APPWINDOW
-            if (!forced && (GetWindow(h, 4) != IntPtr.Zero || (style & 0x80) != 0)) return true; // owned, or a tool window
+            if (!forced && (GetWindow(h, GwOwner) != IntPtr.Zero || (style & 0x80) != 0)) return true; // owned, or a tool window
             if (DwmGetWindowAttribute(h, 14, out var cloaked, sizeof(int)) == 0 && cloaked != 0) return true;
             GetWindowThreadProcessId(h, out var process);
             if (process != Environment.ProcessId) found.Add(h);
@@ -186,8 +185,8 @@ internal sealed class RunningIcons
         if (Directory.Exists(Match.TaskbarFolder))
             foreach (var link in Directory.EnumerateFiles(Match.TaskbarFolder, "*.lnk"))
             {
-                if (LinkId(link) is { } id && id.StartsWith(Prefix, StringComparison.Ordinal)) { ours.Add(id); continue; } // pinned from a themed button: join it
-                var (target, _) = Pins.ReadLink(link);
+                if (LinkAppId(link) is { } id && id.StartsWith(Prefix, StringComparison.Ordinal)) { ours.Add(id); continue; } // pinned from a themed button: join it
+                var target = ReadLink(link).Target;
                 if (target.Length == 0) explorer = true;
                 else files.Add(target);
             }
@@ -225,83 +224,11 @@ internal sealed class RunningIcons
         finally { CloseHandle(handle); }
     }
 
-    private static string ClassOf(IntPtr h)
-    {
-        var name = new StringBuilder(128);
-        GetClassName(h, name, name.Capacity);
-        return name.ToString();
-    }
-
-    private static string Hash(string text) => Convert.ToHexString(SHA1.HashData(Encoding.UTF8.GetBytes(text)))[..12].ToLowerInvariant();
-
-    // ---- window and shortcut properties ----
-
-    private static PropertyKey AppModel(int which) => new() { Format = new Guid("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3"), Id = which };
-
-    private static string? Get(IntPtr window, int which)
-    {
-        var iid = typeof(IPropertyStore).GUID;
-        Marshal.ThrowExceptionForHR(SHGetPropertyStoreForWindow(window, ref iid, out var store));
-        return Read(store, which);
-    }
-
-    internal static string? LinkId(string file)
-    {
-        var iid = typeof(IPropertyStore).GUID;
-        return SHGetPropertyStoreFromParsingName(file, IntPtr.Zero, 0, ref iid, out var store) == 0 ? Read(store, Id) : null;
-    }
-
-    private static string? Read(IPropertyStore store, int which)
-    {
-        var key = AppModel(which);
-        store.GetValue(ref key, out var value);
-        var text = value.Type == 31 ? Marshal.PtrToStringUni(value.Pointer) : null;
-        PropVariantClear(ref value);
-        Marshal.ReleaseComObject(store);
-        return text;
-    }
-
-    private static void Set(IntPtr window, int which, string? text)
-    {
-        var iid = typeof(IPropertyStore).GUID;
-        Marshal.ThrowExceptionForHR(SHGetPropertyStoreForWindow(window, ref iid, out var store));
-        var key = AppModel(which);
-        var value = new PropVariant();
-        if (text is not null) (value.Type, value.Pointer) = (31, Marshal.StringToCoTaskMemUni(text));
-        store.SetValue(ref key, ref value);
-        store.Commit();
-        PropVariantClear(ref value);
-        Marshal.ReleaseComObject(store);
-    }
-
-    [ComImport, Guid("886d8eeb-8cf2-4446-8d02-cdba1dbdcf99"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    private interface IPropertyStore
-    {
-        void GetCount(out uint count);
-        void GetAt(uint index, out PropertyKey key);
-        void GetValue(ref PropertyKey key, out PropVariant value);
-        void SetValue(ref PropertyKey key, ref PropVariant value);
-        void Commit();
-    }
-
-    [StructLayout(LayoutKind.Sequential)] private struct PropertyKey { public Guid Format; public int Id; }
-    [StructLayout(LayoutKind.Sequential)] private struct PropVariant { public ushort Type, R1, R2, R3; public IntPtr Pointer, Extra; }
-
-    private delegate bool EnumProc(IntPtr window, IntPtr parameter);
-    [DllImport("user32.dll")] private static extern bool EnumWindows(EnumProc proc, IntPtr parameter);
-    [DllImport("user32.dll")] private static extern bool IsWindow(IntPtr window);
-    [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr window);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetWindowTextLength(IntPtr window);
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetClassName(IntPtr window, StringBuilder name, int max);
     [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")] private static extern IntPtr GetWindowLongPtr(IntPtr window, int index);
-    [DllImport("user32.dll")] private static extern IntPtr GetWindow(IntPtr window, uint relation);
-    [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
     [DllImport("dwmapi.dll")] private static extern int DwmGetWindowAttribute(IntPtr window, int attribute, out int value, int size);
     [DllImport("kernel32.dll")] private static extern IntPtr OpenProcess(uint access, bool inherit, uint process);
     [DllImport("kernel32.dll")] private static extern bool CloseHandle(IntPtr handle);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] private static extern bool QueryFullProcessImageName(IntPtr process, int flags, StringBuilder name, ref int length);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] private static extern int GetApplicationUserModelId(IntPtr process, ref int length, StringBuilder id);
-    [DllImport("shell32.dll")] private static extern int SHGetPropertyStoreForWindow(IntPtr window, ref Guid iid, out IPropertyStore store);
-    [DllImport("shell32.dll", CharSet = CharSet.Unicode)] private static extern int SHGetPropertyStoreFromParsingName(string path, IntPtr context, int flags, ref Guid iid, out IPropertyStore store);
-    [DllImport("ole32.dll")] private static extern int PropVariantClear(ref PropVariant value);
 }

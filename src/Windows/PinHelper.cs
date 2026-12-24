@@ -1,34 +1,10 @@
 using System.Diagnostics;
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Media;
 using System.Windows.Threading;
 using Windows.UI.Shell;
 
 namespace DeskShelf;
-
-internal static class Apps
-{
-    public static volatile List<(string Name, string Id)>? Latest;
-
-    /// <summary>Everything in Start's app list: desktop programs and Store apps alike.</summary>
-    public static List<(string Name, string Id)> Installed()
-    {
-        var found = new List<(string, string)>();
-        try
-        {
-            dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("Shell.Application")!)!;
-            foreach (dynamic item in shell.NameSpace("shell:AppsFolder").Items())
-            {
-                string name = item.Name, id = item.Path;
-                if (!id.StartsWith("DeskShelf.", StringComparison.OrdinalIgnoreCase)) found.Add((name, id));
-            }
-        }
-        catch (Exception e) { Log.Write($"app list: {e.GetType().Name} {e.HResult:X8}"); }
-        if (found.Count > 0) Latest = found;
-        return found;
-    }
-}
 
 /// <summary>
 /// Windows lets an app ask to pin itself, with its own Yes/No prompt. Each pin has its own identity,

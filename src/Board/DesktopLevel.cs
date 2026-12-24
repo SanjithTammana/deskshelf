@@ -1,5 +1,5 @@
+using static DeskShelf.Native;
 using System.Runtime.InteropServices;
-using System.Text;
 using System.Windows.Threading;
 
 namespace DeskShelf;
@@ -75,7 +75,7 @@ internal sealed class DesktopLevel
     private static bool IsOurs(IntPtr h)
     {
         GetWindowThreadProcessId(h, out var process);
-        return process == Environment.ProcessId;
+        return process == (uint)Environment.ProcessId;
     }
 
     private void Move(IntPtr after)
@@ -104,8 +104,8 @@ internal sealed class DesktopLevel
     // first avoids walking every open window several times a second.
     private bool DesktopIsAbove()
     {
-        var below = GetWindow(_hwnd, 2 /* next, downward */);
-        for (var i = 0; below != IntPtr.Zero && i < 2000; i++, below = GetWindow(below, 2))
+        var below = GetWindow(_hwnd, GwNext);
+        for (var i = 0; below != IntPtr.Zero && i < 2000; i++, below = GetWindow(below, GwNext))
             if (FindWindowEx(below, IntPtr.Zero, "SHELLDLL_DefView", null) != IntPtr.Zero) return false;
 
         var result = false;
@@ -125,13 +125,6 @@ internal sealed class DesktopLevel
     private static bool IsShellWindow(IntPtr h) =>
         ClassOf(h) is "Progman" or "WorkerW" or "Shell_TrayWnd" or "Shell_SecondaryTrayWnd";
 
-    private static string ClassOf(IntPtr h)
-    {
-        var name = new StringBuilder(128);
-        GetClassName(h, name, name.Capacity);
-        return name.ToString();
-    }
-
     private static readonly IntPtr HWND_BOTTOM = 1;
     private static readonly IntPtr HWND_TOPMOST = -1;
     private static readonly IntPtr HWND_NOTOPMOST = -2;
@@ -147,17 +140,9 @@ internal sealed class DesktopLevel
     }
 
     private delegate IntPtr SubclassProc(IntPtr h, uint msg, IntPtr w, IntPtr l, IntPtr id, IntPtr data);
-    private delegate bool EnumProc(IntPtr h, IntPtr l);
 
     [DllImport("comctl32.dll")] private static extern bool SetWindowSubclass(IntPtr h, SubclassProc p, IntPtr id, IntPtr data);
     [DllImport("comctl32.dll")] private static extern bool RemoveWindowSubclass(IntPtr h, SubclassProc p, IntPtr id);
-    [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr h, out int process);
     [DllImport("comctl32.dll")] private static extern IntPtr DefSubclassProc(IntPtr h, uint msg, IntPtr w, IntPtr l);
     [DllImport("user32.dll")] private static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint flags);
-    [DllImport("user32.dll")] private static extern bool EnumWindows(EnumProc p, IntPtr l);
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string cls, string? title);
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetClassName(IntPtr h, StringBuilder name, int max);
-    [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
-    [DllImport("user32.dll")] private static extern IntPtr GetWindow(IntPtr h, uint relation);
-    [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr h);
 }

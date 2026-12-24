@@ -1,3 +1,4 @@
+using static DeskShelf.Native;
 using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.ComTypes;
 using System.Windows;
@@ -29,8 +30,10 @@ internal static class Pins
     // So the person can find DeskShelf again: opening it from Start goes into edit mode.
     public static void AddHome()
     {
+        if (!Installer.IsThisTheCopyToKeep) return;
         Directory.CreateDirectory(StartFolder);
-        WriteLink(Path.Combine(StartFolder, "DeskShelf.lnk"), Exe, "", null, "DeskShelf.Home");
+        // A copy that was never installed must not ask to be, each time it is opened from Start.
+        WriteLink(Path.Combine(StartFolder, "DeskShelf.lnk"), Exe, Installer.IsInstalledCopy ? "" : "--portable", null, "DeskShelf.Home");
     }
 
     public static string AumId(string key) => "DeskShelf.Group." + key;
@@ -45,7 +48,7 @@ internal static class Pins
         var icon = IconFor(pin.Key, apps, mono, folder);
         WriteIcon(icon, apps, mono);
         // One entry for each pin: two groups may share a name, and a renamed group leaves its old one behind.
-        var mine = Directory.GetFiles(linkFolder, "*.lnk").Where(f => RunningIcons.LinkId(f) == AumId(pin.Key)).ToList();
+        var mine = Directory.GetFiles(linkFolder, "*.lnk").Where(f => LinkAppId(f) == AumId(pin.Key)).ToList();
         var link = Path.Combine(linkFolder, name + ".lnk");
         for (var n = 2; File.Exists(link) && !mine.Contains(link, StringComparer.OrdinalIgnoreCase); n++) link = Path.Combine(linkFolder, $"{name} {n}.lnk");
         foreach (var old in mine.Where(f => !f.Equals(link, StringComparison.OrdinalIgnoreCase))) File.Delete(old);
@@ -56,35 +59,6 @@ internal static class Pins
     // A new file name each time the contents or colours change, so Windows does not show a cached icon.
     public static string IconFor(string key, List<string> apps, bool mono, string folder) =>
         Path.Combine(folder, $"{key}-{Match.Hash("v2" + string.Join("|", apps) + Look.Theme.Tile + Look.Theme.Ink + mono)}.ico");
-
-    public static string Arguments(string file)
-    {
-        var link = (IShellLinkW)new ShellLink();
-        ((IPersistFile)link).Load(file, 0);
-        var arguments = new System.Text.StringBuilder(1024);
-        link.GetArguments(arguments, arguments.Capacity);
-        return arguments.ToString();
-    }
-
-    public static (string Target, string Icon) ReadLink(string file)
-    {
-        var link = (IShellLinkW)new ShellLink();
-        ((IPersistFile)link).Load(file, 0);
-        var target = new System.Text.StringBuilder(520);
-        link.GetPath(target, target.Capacity, IntPtr.Zero, 4);
-        var icon = new System.Text.StringBuilder(520);
-        link.GetIconLocation(icon, icon.Capacity, out _);
-        return (target.ToString(), icon.ToString());
-    }
-
-    // Everything else in the shortcut, its app identity included, is kept.
-    public static void SetIcon(string file, string icon)
-    {
-        var link = (IShellLinkW)new ShellLink();
-        ((IPersistFile)link).Load(file, 2);
-        link.SetIconLocation(icon, 0);
-        ((IPersistFile)link).Save(file, true);
-    }
 
     public static void WriteIcon(string file, List<string> apps, bool mono)
     {
@@ -126,55 +100,13 @@ internal static class Pins
     private static string StartupLink =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Startup), "DeskShelf.lnk");
 
-    public static bool StartsWithWindows => File.Exists(StartupLink);
-
+    /// <summary>Start with Windows. Once DeskShelf is installed, only the installed copy may claim this.</summary>
     public static void SetStartup(bool on)
     {
-        if (on) WriteLink(StartupLink, Exe, "", null, "DeskShelf.Home");
-        else File.Delete(StartupLink);
+        if (!on) File.Delete(StartupLink);
+        else if (Installer.IsThisTheCopyToKeep) WriteLink(StartupLink, Exe, "--startup", null, "DeskShelf.Home");
     }
 
-    internal static void WriteLink(string file, string target, string arguments, string? icon, string appId)
-    {
-        var link = (IShellLinkW)new ShellLink();
-        link.SetPath(target);
-        link.SetArguments(arguments);
-        link.SetWorkingDirectory(Path.GetDirectoryName(target)!);
-        if (icon is not null) link.SetIconLocation(icon, 0);
-
-        // Without its own identity every pinned group would collapse into one taskbar button.
-        var store = (IPropertyStore)link;
-        var key = new PropertyKey { Format = new Guid("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3"), Id = 5 };
-        var value = new PropVariant { Type = 31, Pointer = Marshal.StringToCoTaskMemUni(appId) };
-        store.SetValue(ref key, ref value);
-        store.Commit();
-        Marshal.FreeCoTaskMem(value.Pointer);
-        ((IPersistFile)link).Save(file, true);
-    }
-
-    [ComImport, Guid("00021401-0000-0000-C000-000000000046")] private class ShellLink { }
-
-    [ComImport, Guid("000214F9-0000-0000-C000-000000000046"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    private interface IShellLinkW
-    {
-        void GetPath([Out, MarshalAs(UnmanagedType.LPWStr)] System.Text.StringBuilder file, int max, IntPtr data, int flags); void GetIDList(); void SetIDList(); void GetDescription(); void SetDescription(); void GetWorkingDirectory();
-        void SetWorkingDirectory([MarshalAs(UnmanagedType.LPWStr)] string directory);
-        void GetArguments([Out, MarshalAs(UnmanagedType.LPWStr)] System.Text.StringBuilder arguments, int max);
-        void SetArguments([MarshalAs(UnmanagedType.LPWStr)] string arguments);
-        void GetHotkey(); void SetHotkey(); void GetShowCmd(); void SetShowCmd(); void GetIconLocation([Out, MarshalAs(UnmanagedType.LPWStr)] System.Text.StringBuilder path, int max, out int index);
-        void SetIconLocation([MarshalAs(UnmanagedType.LPWStr)] string path, int index);
-        void SetRelativePath(); void Resolve();
-        void SetPath([MarshalAs(UnmanagedType.LPWStr)] string path);
-    }
-
-    [ComImport, Guid("886d8eeb-8cf2-4446-8d02-cdba1dbdcf99"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    private interface IPropertyStore
-    {
-        void GetCount(); void GetAt(); void GetValue();
-        void SetValue(ref PropertyKey key, ref PropVariant value);
-        void Commit();
-    }
-
-    [StructLayout(LayoutKind.Sequential)] private struct PropertyKey { public Guid Format; public int Id; }
-    [StructLayout(LayoutKind.Sequential)] private struct PropVariant { public ushort Type, R1, R2, R3; public IntPtr Pointer, Extra; }
+    /// <summary>The program this account starts with, wherever an earlier version was run from.</summary>
+    public static string? StartupTarget() => File.Exists(StartupLink) ? ReadLink(StartupLink).Target : null;
 }

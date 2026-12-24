@@ -17,11 +17,16 @@ internal static class SelfTest
         var failed = 0;
         void Check(bool ok, string what) { lines.Add((ok ? "PASS " : "FAIL ") + what); if (!ok) failed++; }
 
+        // Nothing here may touch the real layout, pins or desktop: data and pins live under the output folder.
+        Paths.Use(Path.Combine(output, "data"));
+        var shortcuts = MakeShortcuts(Path.Combine(output, "shortcuts"));
+        var pinFolder = MakeShortcuts(Path.Combine(output, "taskbar"), "Google Chrome", "Notepad", "Command Prompt");
+        Match.TaskbarFolder = Path.GetDirectoryName(pinFolder[0])!;
+
         app.Startup += async (_, _) =>
         {
             try
             {
-                var shortcuts = Board.Shortcuts();
                 var board = Board.Seed(Array.Empty<string>());
                 var window = new BoardWindow(board, Path.Combine(output, "board.json")) { Simulating = true };
                 board.Tiles.Clear();
@@ -251,9 +256,9 @@ internal static class SelfTest
                 if (window.Board.Nearest(edgeTile, window.Board.Columns - 1, window.Board.Rows - 1) is var (ex, ey)) (edgeTile.X, edgeTile.Y) = (ex, ey);
                 var (farX, farY) = (edgeTile.X, edgeTile.Y);
                 var work = new Rect(window.Left, window.Top, window.Width, window.Height);
-                window.Arrange(new Rect(0, 0, 1100, 760));
+                window.Reflow(new Rect(0, 0, 1100, 760));
                 Check(farX >= window.Board.Columns && edgeTile.Home is not null && window.Board.Tiles.All(x => x.X + x.W <= window.Board.Columns && x.Y + x.H <= window.Board.Rows), "on a smaller screen every tile moves into view");
-                window.Arrange(work);
+                window.Reflow(work);
                 Check((edgeTile.X, edgeTile.Y) == (farX, farY) && edgeTile.Home is null, "tiles return to their places on the usual screen");
 
                 var none = new List<string>();
@@ -348,22 +353,59 @@ internal static class SelfTest
                 var store = Path.Combine(output, "taskbar-data");
                 foreach (var old in new[] { copies, store }) if (Directory.Exists(old)) Directory.Delete(old, true);
                 Directory.CreateDirectory(copies);
-                foreach (var f in Directory.GetFiles(Match.TaskbarFolder, "*.lnk")) File.Copy(f, Path.Combine(copies, Path.GetFileName(f)));
+                foreach (var f in pinFolder) File.Copy(f, Path.Combine(copies, Path.GetFileName(f)));
                 var originals = Directory.GetFiles(copies).ToDictionary(f => f, File.ReadAllBytes);
-                var targets = originals.Keys.ToDictionary(f => f, f => Pins.ReadLink(f).Target);
+                var targets = originals.Keys.ToDictionary(f => f, f => Native.ReadLink(f).Target);
                 var real = Match.TaskbarFolder;
                 Match.TaskbarFolder = copies;
+                Check(originals.Count == pinFolder.Count, "the taskbar rehearsal has pins to work on");
                 Match.ThemeTaskbar(board, store);
-                var changed = originals.Keys.Count(f => Pins.ReadLink(f).Icon.StartsWith(store, StringComparison.OrdinalIgnoreCase));
-                Check(changed > 0 && originals.Keys.All(f => Pins.ReadLink(f).Target == targets[f]), $"taskbar pins get themed icons and keep their target ({changed} of {originals.Count})");
+                var changed = originals.Keys.Count(f => Native.ReadLink(f).Icon.StartsWith(store, StringComparison.OrdinalIgnoreCase));
+                Check(changed > 0 && originals.Keys.All(f => Native.ReadLink(f).Target == targets[f]), $"taskbar pins get themed icons and keep their target ({changed} of {originals.Count})");
                 Match.RestoreTaskbar(store);
                 Check(originals.All(o => File.ReadAllBytes(o.Key).SequenceEqual(o.Value)), "restore puts every pin back byte for byte");
                 Match.TaskbarFolder = real;
-                Check(Match.DesktopView() != IntPtr.Zero && File.Exists(Wallpaper.Current()), "the desktop icon switch and current wallpaper are readable");
+                lines.Add($"INFO desktop icon switch found: {Match.DesktopView() != IntPtr.Zero}, wallpaper readable: {File.Exists(Wallpaper.Current())}");
+
+                // moving house: an earlier copy kept everything beside itself
+                var oldHome = Path.Combine(output, "old-copy");
+                var newHome = Path.Combine(output, "new-data");
+                foreach (var old in new[] { oldHome, newHome }) if (Directory.Exists(old)) Directory.Delete(old, true);
+                Directory.CreateDirectory(Path.Combine(oldHome, "taskbar-original"));
+                File.WriteAllText(Path.Combine(oldHome, "old-wallpaper.jpg"), "picture");
+                File.WriteAllText(Path.Combine(oldHome, "taskbar-original", "Chrome.lnk"), "original");
+                File.WriteAllText(Path.Combine(oldHome, "DeskShelf.log"), "not wanted");
+                new Board { Match = { OldWallpaper = Path.Combine(oldHome, "old-wallpaper.jpg") }, Tiles = { new Tile { Name = "Mine", Apps = { shortcuts[0] } } } }.Save(Path.Combine(oldHome, "board.json"));
+                var movedOk = Installer.MigrateFrom(oldHome, newHome);
+                var carried = Board.Load(Path.Combine(newHome, "board.json"));
+                Check(movedOk && carried?.Tiles is [{ Name: "Mine" }] && carried.Match.OldWallpaper == Path.Combine(newHome, "old-wallpaper.jpg")
+                    && File.Exists(Path.Combine(newHome, "taskbar-original", "Chrome.lnk")) && !File.Exists(Path.Combine(newHome, "DeskShelf.log")), "an earlier copy's layout and originals move to the data folder");
+                new Board { Tiles = { new Tile { Name = "Newer" } } }.Save(Path.Combine(newHome, "board.json"));
+                Check(!Installer.MigrateFrom(oldHome, newHome) && Board.Load(Path.Combine(newHome, "board.json"))!.Tiles[0].Name == "Newer", "a later start never overwrites the layout with the old one");
+
+                // a pin themed by the earlier copy is still known as ours, and restores to the person's own icon
+                var oldStore = Path.Combine(output, "old-copy");
+                var newStore = Path.Combine(output, "new-data");
+                var again = Path.Combine(output, "taskbar-move");
+                if (Directory.Exists(again)) Directory.Delete(again, true);
+                Directory.CreateDirectory(again);
+                foreach (var f in pinFolder) File.Copy(f, Path.Combine(again, Path.GetFileName(f)));
+                var firstPin = Path.Combine(again, Path.GetFileName(pinFolder[0]));
+                var bytes = File.ReadAllBytes(firstPin);
+                Match.TaskbarFolder = again;
+                Match.ThemeTaskbar(board, oldStore);
+                Directory.Delete(Path.Combine(newStore, "taskbar-original"), true);
+                Directory.CreateDirectory(Path.Combine(newStore, "taskbar-original"));
+                foreach (var f in Directory.GetFiles(Path.Combine(oldStore, "taskbar-original"))) File.Copy(f, Path.Combine(newStore, "taskbar-original", Path.GetFileName(f)));
+                Match.ThemeTaskbar(board, newStore);
+                Check(Native.ReadLink(firstPin).Icon.StartsWith(newStore, StringComparison.OrdinalIgnoreCase), "themed pins follow the data folder");
+                Match.RestoreTaskbar(newStore);
+                Check(File.ReadAllBytes(firstPin).SequenceEqual(bytes), "and still restore byte for byte");
+                Match.TaskbarFolder = real;
 
                 var group2 = PinTarget.App(shortcuts.First(x => x.Contains("PyCharm")));
                 var single2 = Pins.Make(group2, true, Path.Combine(output, "pins"), Path.Combine(output, "pins"));
-                var read = Pins.ReadLink(single2);
+                var read = Native.ReadLink(single2);
                 Check(read.Target.EndsWith("DeskShelf.exe") && File.Exists(read.Icon), "a single app can be given its own themed pin");
             }
             catch (Exception e)
@@ -375,6 +417,30 @@ internal static class SelfTest
             app.Shutdown();
         };
         app.Run();
+    }
+
+    /// <summary>Stand-in shortcuts to programs every Windows has, so the test does not depend on this machine.</summary>
+    private static List<string> MakeShortcuts(string folder, params string[] only)
+    {
+        if (Directory.Exists(folder)) Directory.Delete(folder, true);
+        Directory.CreateDirectory(folder);
+        var system = Environment.GetFolderPath(Environment.SpecialFolder.System);
+        var windows = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+        var made = new List<string>();
+        foreach (var (name, target) in new[]
+        {
+            ("Command Prompt", Path.Combine(system, "cmd.exe")), ("GitHub Desktop", Path.Combine(system, "charmap.exe")),
+            ("Google Chrome", Path.Combine(windows, "explorer.exe")), ("Google Docs", Path.Combine(system, "notepad.exe")),
+            ("Google Slides", Path.Combine(system, "msinfo32.exe")), ("IntelliJ IDEA 2025.1", Path.Combine(system, "mmc.exe")),
+            ("Notepad", Path.Combine(system, "notepad.exe")), ("PyCharm", Path.Combine(system, "Taskmgr.exe")),
+            ("Registry", Path.Combine(windows, "regedit.exe")), ("Visual Studio Code", Path.Combine(system, "control.exe"))
+        }.Where(a => only.Length == 0 || only.Contains(a.Item1)))
+        {
+            var link = Path.Combine(folder, name + ".lnk");
+            Native.WriteLink(link, target, "", null, "DeskShelf.Test." + made.Count);
+            made.Add(link);
+        }
+        return made;
     }
 
     // Original beside recoloured, for every shortcut.

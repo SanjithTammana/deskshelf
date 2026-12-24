@@ -1,3 +1,4 @@
+using static DeskShelf.Native;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
@@ -232,17 +233,18 @@ internal static class Match
         var t = board.Theme;
         foreach (var link in Directory.EnumerateFiles(TaskbarFolder, "*.lnk"))
         {
-            var (target, icon) = Pins.ReadLink(link);
+            var (target, _, icon) = ReadLink(link);
             // Our own pins are redrawn below. File Explorer's has no file target but takes an icon like any other.
             if (target.Equals(Environment.ProcessPath, StringComparison.OrdinalIgnoreCase)) continue;
             var saved = Path.Combine(backup, Path.GetFileName(link));
-            var ours = icon.StartsWith(icons, StringComparison.OrdinalIgnoreCase);
+            // Ours if it points into a taskbar-icons folder we hold the original for, even an earlier version's.
+            var ours = File.Exists(saved) && Path.GetFileName(Path.GetDirectoryName(icon.Split(',')[0])) == "taskbar-icons";
             if (!ours) File.Copy(link, saved, true); // new, or rewritten by an update
             if (!File.Exists(saved)) continue;
             var themed = Path.Combine(icons, Hash($"{Path.GetFileName(link)}{t.Tile}{t.Ink}{t.Recolor}{File.GetLastWriteTimeUtc(saved).Ticks}") + ".ico");
             if (ours && icon.Equals(themed, StringComparison.OrdinalIgnoreCase)) continue;
             if (!File.Exists(themed)) Pins.WriteIcon(themed, new List<string> { saved }, t.Recolor);
-            Pins.SetIcon(link, themed);
+            EditLink(link, icon: themed);
             Refresh(link);
         }
         ThemeOwnPins(board, data, TaskbarFolder);
@@ -256,9 +258,8 @@ internal static class Match
         Directory.CreateDirectory(icons);
         foreach (var link in Directory.EnumerateFiles(folder, "*.lnk"))
         {
-            var (target, icon) = Pins.ReadLink(link);
+            var (target, arguments, icon) = ReadLink(link);
             if (!target.Equals(Environment.ProcessPath, StringComparison.OrdinalIgnoreCase)) continue;
-            var arguments = Pins.Arguments(link);
             var (key, apps) = arguments.StartsWith("--group ") && board.Tiles.FirstOrDefault(x => x.Id == arguments[8..]) is { } tile
                 ? (tile.Id, tile.Apps.Where(Board.Exists).ToList())
                 : arguments.StartsWith("--open ") && arguments[7..].Trim('"') is var path && Board.Exists(path)
@@ -268,7 +269,7 @@ internal static class Match
             var themed = Pins.IconFor(key, apps, board.Theme.Recolor, icons);
             if (icon.Equals(themed, StringComparison.OrdinalIgnoreCase)) continue;
             if (!File.Exists(themed)) Pins.WriteIcon(themed, apps, board.Theme.Recolor);
-            Pins.SetIcon(link, themed);
+            EditLink(link, icon: themed);
             Refresh(link);
         }
     }
@@ -292,10 +293,6 @@ internal static class Match
         Marshal.FreeHGlobal(text);
     }
 
-    private delegate bool EnumProc(IntPtr window, IntPtr parameter);
-    [DllImport("user32.dll")] private static extern bool EnumWindows(EnumProc proc, IntPtr parameter);
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string className, string? title);
-    [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr window);
     [DllImport("user32.dll")] private static extern IntPtr SendMessage(IntPtr window, int message, IntPtr w, IntPtr l);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr SendMessageTimeout(IntPtr window, int message, IntPtr w, string l, int flags, int timeout, out IntPtr result);
     [DllImport("shell32.dll")] private static extern void SHChangeNotify(int e, int flags, IntPtr item1, IntPtr item2);

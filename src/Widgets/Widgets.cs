@@ -1,0 +1,71 @@
+using static DeskShelf.Native;
+using System.Diagnostics;
+using System.Globalization;
+using System.Net.NetworkInformation;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Media;
+using System.Windows.Shapes;
+using System.Windows.Threading;
+using Windows.Media.Control;
+
+namespace DeskShelf;
+
+internal static partial class Widgets
+{
+    public sealed record Kind(string Id, string Title, (int W, int H)[] Sizes, int Default);
+
+    public static readonly Kind[] All =
+    {
+        new("clock", "Clock", new[] { (1, 1), (2, 1), (2, 2), (4, 2) }, 1),
+        new("system", "System", new[] { (2, 1), (2, 2), (4, 2) }, 1),
+        new("tasks", "Task manager", new[] { (2, 2), (3, 2), (3, 3), (4, 4) }, 1),
+        new("battery", "Battery", new[] { (1, 1), (2, 1), (2, 2) }, 0),
+        new("calendar", "Calendar", new[] { (2, 2), (3, 3) }, 0),
+        new("notes", "Notes", new[] { (2, 1), (2, 2), (3, 3), (4, 3) }, 1),
+        new("media", "Now playing", new[] { (2, 1), (3, 1), (4, 1), (2, 2) }, 1)
+    };
+
+    public static Kind? Find(string id) => All.FirstOrDefault(k => k.Id == id);
+
+    public static string Option(Tile t, string key, string fallback) => t.Options.TryGetValue(key, out var v) ? v : fallback;
+
+    public static FrameworkElement Build(Tile t, Action changed) => t.Kind switch
+    {
+        "clock" => Clock(t),
+        "system" => SystemStats(t),
+        "tasks" => Tasks(t, changed),
+        "battery" => Battery(t),
+        "calendar" => Calendar(t),
+        "notes" => Notes(t, changed),
+        "media" => Media(t),
+        _ => new Grid()
+    };
+
+    // Runs only while the widget is on screen.
+    private static void Live(FrameworkElement element, double seconds, Action update)
+    {
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(seconds) };
+        timer.Tick += (_, _) => { if (!Covered()) update(); };
+        element.Loaded += (_, _) => { update(); timer.Start(); };
+        element.Unloaded += (_, _) => timer.Stop();
+        update();
+    }
+
+    // Nothing to redraw while a maximized window on the main screen hides the desktop.
+    private static bool Covered()
+    {
+        var front = GetForegroundWindow();
+        return front != IntPtr.Zero && IsZoomed(front) && MonitorFromWindow(front, 1) == MonitorFromWindow(IntPtr.Zero, 1);
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern IntPtr MonitorFromWindow(IntPtr window, int flags);
+
+    private static TextBlock Heading(string text)
+    {
+        var heading = Look.Text(text.ToUpperInvariant(), 9, Look.Dim);
+        heading.Margin = new Thickness(0, 0, 0, 6);
+        return heading;
+    }
+}
