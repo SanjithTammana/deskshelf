@@ -31,8 +31,10 @@ internal static class ScreenTests
         var second = screens.On(desk.Id)!;
         check(screens.Others.Count() == 2 && board.Screens.Count == 2 && second.Board.Tiles.Count == 1 && second.Board.Tiles[0].Kind == "clock",
             "each new screen gets its own board, starting with a clock");
-        check(second.Board.Columns > screens.On(tall.Id)!.Board.Columns && Math.Abs(second.Width - 1920) < 1 && Math.Abs(second.Height - 1040) < 1,
-            $"each board is laid out for its own screen ({second.Board.Columns} and {screens.On(tall.Id)!.Board.Columns} columns)");
+        // The grid, not the window's size: Windows holds a window to the screens that are really there.
+        var upright = screens.On(tall.Id)!.Board;
+        check((second.Board.Columns, second.Board.Rows) == (18, 9) && (upright.Columns, upright.Rows) == (10, 17),
+            $"each board is laid out for its own screen ({second.Board.Columns}x{second.Board.Rows} and {upright.Columns}x{upright.Rows})");
         check(screens.Extra.Select(e => e.Number).SequenceEqual(new[] { 2, 3 }) && main.ScreensMenu()!.Items.Count == 2, "the menu lists the other screens");
 
         var tools = board.Tiles[1];

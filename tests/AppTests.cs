@@ -295,6 +295,10 @@ internal static class AppTests
         check(real.Count <= 5 && Failures() == failures,
             $"asking Windows for recent items and open windows raises no error ({real.Count} recent)");
 
+        check(Widgets.PowerWords(1, 9, 60) == "charging" && Widgets.PowerWords(1, 1, 100) == "full" && Widgets.PowerWords(1, 1, 80) == "plugged in"
+            && Widgets.PowerWords(0, 1, 100) == "on battery" && Widgets.PowerWords(1, 128, 255) == "" && Widgets.PowerWords(255, 255, 255) == "",
+            "the battery says charging only while it charges");
+
         // ---- what a click may open ----
         var folder = AppSources.Home;
         var ide2 = Path.Combine(root, "pycharm64.exe");
