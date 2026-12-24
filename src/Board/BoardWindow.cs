@@ -229,7 +229,7 @@ internal sealed partial class BoardWindow : Window
             (kept.Element.Parent as Panel)?.Children.Remove(kept.Element);
             return kept.Element;
         }
-        var made = Widgets.Build(t, Changed);
+        var made = Widgets.Build(t, Changed, () => SetUp(t));
         _widgets[t] = (key, made);
         return made;
     }

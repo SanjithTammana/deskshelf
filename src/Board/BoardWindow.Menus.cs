@@ -106,6 +106,8 @@ internal sealed partial class BoardWindow
                 Choice("Face", "face", t.W == 1 && t.H == 1 ? "Analog" : "Dots", "Dots", "Digital", "Analog");
                 Choice("Hours", "hours", "24", "12", "24");
             }
+            if (t.Kind == "weather") Item("Choose city…", () => ChooseCity(t));
+            if (t.Kind == "agenda") Item("Calendar…", () => ChooseCalendar(t));
             Item("Remove widget", () => { Board.Tiles.Remove(t); Rebuild(); Changed(); });
         }
 

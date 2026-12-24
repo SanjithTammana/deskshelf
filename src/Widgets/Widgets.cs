@@ -24,14 +24,16 @@ internal static partial class Widgets
         new("battery", "Battery", new[] { (1, 1), (2, 1), (2, 2) }, 0),
         new("calendar", "Calendar", new[] { (2, 2), (3, 3) }, 0),
         new("notes", "Notes", new[] { (2, 1), (2, 2), (3, 3), (4, 3) }, 1),
-        new("media", "Now playing", new[] { (2, 1), (3, 1), (4, 1), (2, 2) }, 1)
+        new("media", "Now playing", new[] { (2, 1), (3, 1), (4, 1), (2, 2) }, 1),
+        new("weather", "Weather", new[] { (1, 1), (2, 1), (2, 2), (4, 2) }, 2),
+        new("agenda", "Agenda", new[] { (2, 1), (2, 2), (3, 3), (4, 2) }, 1)
     };
 
     public static Kind? Find(string id) => All.FirstOrDefault(k => k.Id == id);
 
     public static string Option(Tile t, string key, string fallback) => t.Options.TryGetValue(key, out var v) ? v : fallback;
 
-    public static FrameworkElement Build(Tile t, Action changed) => t.Kind switch
+    public static FrameworkElement Build(Tile t, Action changed, Action? setUp = null) => t.Kind switch
     {
         "clock" => Clock(t),
         "system" => SystemStats(t),
@@ -40,6 +42,8 @@ internal static partial class Widgets
         "calendar" => Calendar(t),
         "notes" => Notes(t, changed),
         "media" => Media(t),
+        "weather" => Weather(t, setUp),
+        "agenda" => Agenda(t, setUp),
         _ => new Grid()
     };
 

@@ -516,6 +516,8 @@ internal static class SelfTest
                 box.Dismiss();
                 Check(true, "Enter on nothing and closing twice are harmless");
 
+                await WidgetTests.Run(Check, window, output, (element, file) => Snapshot(element, file));
+
                 var group2 = PinTarget.App(shortcuts.First(x => x.Contains("PyCharm")));
                 var single2 = Pins.Make(group2, true, Path.Combine(output, "pins"), Path.Combine(output, "pins"));
                 var read = Native.ReadLink(single2);
