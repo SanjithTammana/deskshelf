@@ -28,15 +28,19 @@ internal sealed partial class BoardWindow
         return note;
     }
 
+    private string _cityTyped = ""; // kept while the picker is redrawn for the other unit
+
     public void ChooseCity(Tile t) => Sheet(() =>
     {
         var body = new StackPanel { Width = 400 };
         var search = Field();
+        var typed = _cityTyped;
+        _cityTyped = "";
         var results = new StackPanel { Margin = new Thickness(0, 8, 0, 0) };
         var units = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 10, 0, 0) };
         foreach (var (label, unit) in new[] { ("°C", "C"), ("°F", "F") })
         {
-            var chip = Look.Button(label, () => { t.Options["unit"] = unit; Rebuild(); Changed(); }, Widgets.Fahrenheit(t) == (unit == "F"), 11);
+            var chip = Look.Button(label, () => { _cityTyped = search.Text; t.Options["unit"] = unit; Rebuild(); Changed(); }, Widgets.Fahrenheit(t) == (unit == "F"), 11);
             chip.Margin = new Thickness(0, 0, 6, 0);
             units.Children.Add(chip);
         }
@@ -67,6 +71,7 @@ internal sealed partial class BoardWindow
             }
         };
         search.TextChanged += (_, _) => { pause.Stop(); pause.Start(); };
+        search.Text = typed;
         search.Loaded += (_, _) => search.Focus();
 
         body.Children.Add(search);

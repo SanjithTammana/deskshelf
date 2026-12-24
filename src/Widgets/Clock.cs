@@ -62,8 +62,9 @@ internal static partial class Widgets
         Live(box, face == "Analog" ? 1 : 2, () =>
         {
             var now = DateTime.Now;
-            var time = now.ToString(Option(t, "hours", "24") == "12" ? "hh:mm" : "HH:mm", CultureInfo.InvariantCulture);
-            var key = face == "Analog" ? now.ToString("HHmmss") : time;
+            var half = Option(t, "hours", "24") == "12";
+            var time = now.ToString(half ? "hh:mm" : "HH:mm", CultureInfo.InvariantCulture);
+            var key = now.ToString(face == "Analog" ? "HHmmss" : "yyyyMMddHHmm", CultureInfo.InvariantCulture);
             if (key == shown) return;
             shown = key;
             if (face == "Analog") { box.Child = Dial(now); return; }
@@ -71,7 +72,7 @@ internal static partial class Widgets
             FrameworkElement digits = face == "Digital" ? Look.Text(time, 46) : DotText(time);
             digits.HorizontalAlignment = HorizontalAlignment.Center;
             stack.Children.Add(digits);
-            var date = Look.Label(now.ToString("ddd d MMM"), 10);
+            var date = Look.Label(now.ToString("ddd d MMM") + (half ? now.ToString(" · tt", CultureInfo.InvariantCulture) : ""), 10);
             (date.Margin, date.MaxWidth) = (new Thickness(0, 9, 0, 0), 200);
             stack.Children.Add(date);
             box.Child = stack;

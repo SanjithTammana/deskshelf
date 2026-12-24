@@ -8,6 +8,23 @@ internal static partial class Widgets
 {
     // ---- now playing ----
 
+    /// <summary>Between two tracks a player can report a name that is neither, so a change is shown only
+    /// once it has lasted.</summary>
+    internal sealed class Steady
+    {
+        internal const int Wait = 1200; // milliseconds
+        private (string Title, string Artist)? _shown, _next;
+        private long _since;
+
+        public (string Title, string Artist) Take((string Title, string Artist) seen, long now)
+        {
+            if (_shown is null || seen == _shown) (_shown, _next) = (seen, null);
+            else if (seen != _next) (_next, _since) = (seen, now);
+            else if (now - _since >= Wait) (_shown, _next) = (seen, null);
+            return _shown.Value;
+        }
+    }
+
     private static FrameworkElement Media()
     {
         var root = new StackPanel { Margin = new Thickness(12, 8, 12, 8), VerticalAlignment = VerticalAlignment.Center };
@@ -19,7 +36,8 @@ internal static partial class Widgets
         {
             var button = Look.Button(glyph, async () =>
             {
-                if (manager?.GetCurrentSession() is { } session) await run(session);
+                try { if (manager?.GetCurrentSession() is { } session) await run(session); }
+                catch (Exception e) { Log.Write($"media: {e.GetType().Name}"); } // the player went away
             });
             (button.Width, button.Margin) = (38, new Thickness(3, 0, 3, 0));
             buttons.Children.Add(button);
@@ -31,16 +49,28 @@ internal static partial class Widgets
         root.Children.Add(title);
         root.Children.Add(artist);
         root.Children.Add(buttons);
-        Live(root, 2, async () =>
+        var asking = false;
+        var steady = new Steady();
+        Live(root, 0.7, async () =>
         {
+            if (asking) return;
+            asking = true;
+            var seen = ("Nothing playing", "");
             try
             {
                 manager ??= await GlobalSystemMediaTransportControlsSessionManager.RequestAsync();
-                if (manager.GetCurrentSession() is not { } session) { title.Text = "Nothing playing"; artist.Text = ""; return; }
-                var info = await session.TryGetMediaPropertiesAsync();
-                (title.Text, artist.Text) = (info.Title, info.Artist);
+                if (manager.GetCurrentSession() is { } session
+                    && await session.TryGetMediaPropertiesAsync() is { } info && !string.IsNullOrWhiteSpace(info.Title))
+                    seen = (info.Title, info.Artist);
             }
-            catch (Exception e) { title.Text = "Unavailable"; Log.Write($"media: {e.GetType().Name}"); }
+            catch (Exception e)
+            {
+                manager = null; // ask afresh next time: the media service may have restarted
+                seen = ("Unavailable", "");
+                Log.Write($"media: {e.GetType().Name}");
+            }
+            finally { asking = false; }
+            (title.Text, artist.Text) = steady.Take(seen, Environment.TickCount64);
         });
         return root;
     }

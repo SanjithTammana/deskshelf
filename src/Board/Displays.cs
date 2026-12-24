@@ -23,6 +23,24 @@ internal sealed record Display(string Id, string Model, Rect Bounds, Rect Work, 
         return found.OrderByDescending(d => d.Primary).ThenBy(d => d.Bounds.X).ThenBy(d => d.Bounds.Y).ToList();
     }
 
+    /// <summary>Moves a shown window to the monitor a point is on. <paramref name="where"/> is given that monitor's
+    /// work area, the window's size there and the scale, and says where the window goes; all in pixels.</summary>
+    public static void Place(Window window, Point pixel, Func<Rect, Size, double, Point> where)
+    {
+        var all = Connected();
+        if (all.FirstOrDefault(d => d.Bounds.Contains(pixel)) is not { } on) on = all.FirstOrDefault()!;
+        if (on is null) return;
+        var handle = new System.Windows.Interop.WindowInteropHelper(window).Handle;
+        // There first: a monitor with another scale changes the window's size.
+        SetWindowPos(handle, IntPtr.Zero, (int)on.Work.X, (int)on.Work.Y, 0, 0, 0x1 | 0x4 | 0x10);
+        window.UpdateLayout();
+        if (!GetWindowRect(handle, out var box)) return;
+        var at = where(on.Work, new Size(box.Right - box.Left, box.Bottom - box.Top), on.Scale);
+        SetWindowPos(handle, IntPtr.Zero, (int)at.X, (int)at.Y, 0, 0, 0x1 | 0x4 | 0x10);
+    }
+
+    public static Point Pointer => GetCursorPos(out var p) ? new Point(p.X, p.Y) : default;
+
     // "\\?\DISPLAY#DEL40F4#5&2a9b&0&UID4352#{...}": the second part names the make and model.
     internal static string ModelOf(string path) => path.Split('#') is { Length: > 2 } parts ? parts[1].ToUpperInvariant() : path.ToUpperInvariant();
 
@@ -55,5 +73,9 @@ internal sealed record Display(string Id, string Model, Rect Bounds, Rect Work, 
     [DllImport("user32.dll")] private static extern bool EnumDisplayMonitors(IntPtr dc, IntPtr clip, Each each, IntPtr data);
     [DllImport("user32.dll", EntryPoint = "GetMonitorInfoW", CharSet = CharSet.Unicode)] private static extern bool GetMonitorInfo(IntPtr monitor, ref MonitorInfo info);
     [DllImport("user32.dll", EntryPoint = "EnumDisplayDevicesW", CharSet = CharSet.Unicode)] private static extern bool EnumDisplayDevices(string device, int number, ref DisplayDevice info, int flags);
+    [StructLayout(LayoutKind.Sequential)] private struct Spot { public int X, Y; }
+    [DllImport("user32.dll")] private static extern bool GetCursorPos(out Spot p);
+    [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr window, out Box box);
+    [DllImport("user32.dll")] private static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int cx, int cy, uint flags);
     [DllImport("shcore.dll")] private static extern int GetDpiForMonitor(IntPtr monitor, int kind, out int x, out int y);
 }

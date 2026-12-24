@@ -31,8 +31,10 @@ internal static class ScreenTests
         var second = screens.On(desk.Id)!;
         check(screens.Others.Count() == 2 && board.Screens.Count == 2 && second.Board.Tiles.Count == 1 && second.Board.Tiles[0].Kind == "clock",
             "each new screen gets its own board, starting with a clock");
-        check(second.Board.Columns > screens.On(tall.Id)!.Board.Columns && Math.Abs(second.Width - 1920) < 1 && Math.Abs(second.Height - 1040) < 1,
-            $"each board is laid out for its own screen ({second.Board.Columns} and {screens.On(tall.Id)!.Board.Columns} columns)");
+        // The grid, not the window's size: Windows holds a window to the screens that are really there.
+        var upright = screens.On(tall.Id)!.Board;
+        check((second.Board.Columns, second.Board.Rows) == (18, 9) && (upright.Columns, upright.Rows) == (10, 17),
+            $"each board is laid out for its own screen ({second.Board.Columns}x{second.Board.Rows} and {upright.Columns}x{upright.Rows})");
         check(screens.Extra.Select(e => e.Number).SequenceEqual(new[] { 2, 3 }) && main.ScreensMenu()!.Items.Count == 2, "the menu lists the other screens");
 
         var tools = board.Tiles[1];
@@ -101,5 +103,63 @@ internal static class ScreenTests
 
         foreach (var window in screens.Others.ToList()) window.Retire();
         main.Retire();
+        var narrow = new Rect(2880, 0, 1920, 1032);
+        check(Flyout.Above(new Point(4795, 1050), narrow, new System.Windows.Size(300, 200), 8) == new Point(4492, 824)
+            && Flyout.Above(new Point(2881, 1050), narrow, new System.Windows.Size(300, 200), 8) == new Point(2888, 824)
+            && Flyout.Above(new Point(3000, 1050), narrow, new System.Windows.Size(3000, 2000), 8) == new Point(2888, 0), "a group's flyout stays on the screen it was opened on");
+        OnRealMonitors(check, output, real);
     }
+
+    // With more than one monitor plugged in, boards are made on the real ones, unseen, and measured:
+    // monitors scaled differently from each other are where placing a window goes wrong.
+    private static void OnRealMonitors(Action<bool, string> check, string output, IReadOnlyList<Display> real)
+    {
+        foreach (var (d, i) in real.Where(d => !d.Primary).Select((d, i) => (d, i)))
+        {
+            var window = new BoardWindow(new Board { Tiles = { new Tile { Kind = "clock", W = 2, H = 1 } } }, Path.Combine(output, "real.json"), d) { Simulating = true };
+            window.Show();
+            var handle = new System.Windows.Interop.WindowInteropHelper(window).Handle;
+            string Where()
+            {
+                window.UpdateLayout();
+                GetWindowRect(handle, out var r);
+                var canvas = (FrameworkElement)window.Surface;
+                return $"window {r.Left},{r.Top} {r.Right - r.Left}x{r.Bottom - r.Top} at {GetDpiForWindow(handle)} dpi, drawn {canvas.ActualWidth * GetDpiForWindow(handle) / 96.0:F0}x{canvas.ActualHeight * GetDpiForWindow(handle) / 96.0:F0}; monitor work {d.Work.X},{d.Work.Y} {d.Work.Width}x{d.Work.Height} at {d.Scale * 96:F0} dpi";
+            }
+            bool Right()
+            {
+                window.UpdateLayout();
+                GetWindowRect(handle, out var r);
+                var (dpi, canvas) = (GetDpiForWindow(handle), (FrameworkElement)window.Surface);
+                return r.Left == (int)d.Work.X && r.Top == (int)d.Work.Y && r.Right - r.Left == (int)d.Work.Width && r.Bottom - r.Top == (int)d.Work.Height
+                    && dpi == (uint)Math.Round(d.Scale * 96) && Math.Abs(canvas.ActualWidth * dpi / 96.0 - d.Work.Width) <= 2 && Math.Abs(canvas.ActualHeight * dpi / 96.0 - d.Work.Height) <= 2;
+            }
+            var first = Right();
+            check(first, $"real monitor {i + 2}: the board covers its work area at its scale ({Where()})");
+            // Sleep, unplugging and scaling changes make Windows move windows about on its own.
+            SetWindowPos(handle, IntPtr.Zero, 100, 100, 800, 600, 0x4 | 0x10);
+            window.MoveTo(d);
+            var back = Right();
+            check(back, $"real monitor {i + 2}: a board Windows moved is put back ({Where()})");
+            window.Retire();
+
+            var popup = new Window
+            {
+                WindowStyle = WindowStyle.None, ResizeMode = ResizeMode.NoResize, SizeToContent = SizeToContent.WidthAndHeight, ShowActivated = false, ShowInTaskbar = false, Left = -10000,
+                Content = new System.Windows.Controls.Border { Width = 300, Height = 200 }
+            };
+            popup.Show();
+            var click = new Point(d.Work.Right - 5, Math.Min(d.Work.Bottom + 5, d.Bounds.Bottom - 1)); // on that taskbar
+            Display.Place(popup, click, (work, size, scale) => Flyout.Above(click, work, size, 8 * scale));
+            GetWindowRect(new System.Windows.Interop.WindowInteropHelper(popup).Handle, out var p);
+            check(p.Left >= d.Work.X && p.Right <= d.Work.Right && p.Top >= d.Work.Y && p.Bottom <= d.Work.Bottom && Math.Abs(p.Right - p.Left - 300 * d.Scale) <= 2,
+                $"real monitor {i + 2}: a group opens above its own taskbar, sized for that screen ({p.Left},{p.Top} {p.Right - p.Left}x{p.Bottom - p.Top})");
+            popup.Close();
+        }
+    }
+
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)] private struct Box { public int Left, Top, Right, Bottom; }
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr h, out Box r);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern uint GetDpiForWindow(IntPtr h);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint flags);
 }

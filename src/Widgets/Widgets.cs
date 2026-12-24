@@ -59,7 +59,7 @@ internal static partial class Widgets
         var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(seconds) };
         timer.Tick += (_, _) => { if (!Covered(element)) update(); };
         element.Loaded += (_, _) => { update(); timer.Start(); };
-        element.Unloaded += (_, _) => timer.Stop();
+        element.Unloaded += (_, _) => { if (!element.IsLoaded) timer.Stop(); }; // can arrive after it is back
         update();
     }
 

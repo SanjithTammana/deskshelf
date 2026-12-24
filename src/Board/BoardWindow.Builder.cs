@@ -424,7 +424,8 @@ internal sealed partial class BoardWindow
                 var opens = target?.Text.Trim() ?? "";
                 if (source == Sources.Text && text.Length == 0) return;
                 if (source == Sources.Button && opens.Length == 0) return;
-                if (text.Length == 0) text = Path.GetFileNameWithoutExtension(opens.TrimEnd('\\', '/')) is { Length: > 0 } stem ? stem : opens;
+                if (text.Length == 0) text = Uri.TryCreate(opens, UriKind.Absolute, out var web) && web.Host.Length > 0 && !web.IsFile ? web.Host
+                    : Path.GetFileNameWithoutExtension(opens.TrimEnd('\\', '/')) is { Length: > 0 } stem ? stem : opens;
                 AddBlock(source, source, source == Sources.Text ? 4 : 2, source == Sources.Text ? 1 : 2, text, opens);
             }, filled: true, radius: 9);
             (add.HorizontalAlignment, add.Margin) = (HorizontalAlignment.Left, new Thickness(0, 8, 0, 0));

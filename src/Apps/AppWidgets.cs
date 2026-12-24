@@ -15,7 +15,8 @@ internal static partial class Widgets
         AppRef? app = null;
         return Card(t, path, Board.Stem(path), 10, () => 
         {
-            var found = app ?? AppProbe.Resolve(path);
+            // An update can move a program, and what was looked up then points at nothing.
+            var found = app is { } known && (known.Exe is null || System.IO.File.Exists(known.Exe)) ? known : AppProbe.Resolve(path);
             if (Apps.Latest is not null) app = found;
             return AppContent.Of(found, DateTime.Now);
         });
@@ -83,6 +84,13 @@ internal static partial class Widgets
                 value.HorizontalAlignment = centre;
                 body.Children.Add(value);
             }
+            // The smallest size has no heading, so a widget with only a list says at least what it is.
+            if (t.W == 1 && content.Value.Length == 0 && content.Caption.Length == 0)
+            {
+                var named = Look.Text(content.Title, 9);
+                named.HorizontalAlignment = centre;
+                body.Children.Add(named);
+            }
             if (content.Caption.Length > 0 && (t.W > 1 || content.Value.Length == 0))
             {
                 var caption = Look.Text(content.Caption, 9, Look.Dim);
@@ -143,7 +151,7 @@ internal static partial class Widgets
     private static FrameworkElement Bar(double share)
     {
         var bar = new Grid { Height = 4, Margin = new Thickness(0, 0, 0, 5) };
-        share = Math.Clamp(share, 0, 1);
+        share = double.IsFinite(share) ? Math.Clamp(share, 0, 1) : 0;
         bar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(share, GridUnitType.Star) });
         bar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1 - share, GridUnitType.Star) });
         var back = new Border { Background = Look.Faint, CornerRadius = new CornerRadius(2) };

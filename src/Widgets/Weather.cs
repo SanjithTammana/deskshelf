@@ -38,14 +38,15 @@ internal static partial class Widgets
                 Code: (int)Number(daily.GetProperty("weather_code")[i]),
                 High: Degrees(daily.GetProperty("temperature_2m_max")[i]),
                 Low: Degrees(daily.GetProperty("temperature_2m_min")[i]))).ToList();
-            return new Forecast(Degrees(now.GetProperty("temperature_2m")), (int)Number(now.GetProperty("weather_code")), days);
+            if (now.GetProperty("temperature_2m").ValueKind != JsonValueKind.Number) return null; // no figure is not zero degrees
+            return new Forecast(Degrees(now.GetProperty("temperature_2m")), (int)Math.Clamp(Number(now.GetProperty("weather_code")), 0, 999), days);
         }
         catch (Exception e) when (e is JsonException or KeyNotFoundException or InvalidOperationException or FormatException or IndexOutOfRangeException or ArgumentNullException)
         {
             return null;
         }
         static double Number(JsonElement v) => v.ValueKind == JsonValueKind.Number ? v.GetDouble() : 0;
-        static int Degrees(JsonElement v) => (int)Math.Round(Number(v), MidpointRounding.AwayFromZero);
+        static int Degrees(JsonElement v) => (int)Math.Clamp(Math.Round(Number(v), MidpointRounding.AwayFromZero), -999, 999);
     }
 
     internal static List<Place> ReadPlaces(string json)
@@ -103,7 +104,7 @@ internal static partial class Widgets
         }
         Live(box, 60, async () =>
         {
-            var (text, failed) = await Feed.Read(address, TimeSpan.FromMinutes(30));
+            var (text, failed) = await Feed.Read(address, TimeSpan.FromMinutes(30), keep: TimeSpan.FromHours(3));
             var forecast = text is null ? null : ReadForecast(text);
             box.Children.Clear();
             box.Children.Add(forecast is null ? Waiting(city, failed || text is not null) : Show(forecast, city, t.W, t.H));
