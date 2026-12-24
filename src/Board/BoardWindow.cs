@@ -118,7 +118,8 @@ internal sealed partial class BoardWindow : Window
     /// scaled differently from one another.</summary>
     public void MoveTo(Display display)
     {
-        var same = _display == display && Width > 0 && _canvas.Children.Count > 0;
+        // Windows moves windows about by itself (sleep, a cable, a new scale), so look where this one is.
+        var same = _display == display && Width > 0 && _canvas.Children.Count > 0 && Covers(display.Work);
         _display = display;
         if (same) return;
         var handle = new WindowInteropHelper(this).EnsureHandle();
@@ -127,6 +128,9 @@ internal sealed partial class BoardWindow : Window
         for (var i = 0; i < 2; i++) SetWindowPos(handle, IntPtr.Zero, (int)work.X, (int)work.Y, (int)work.Width, (int)work.Height, 0x4 | 0x10);
         Reflow(new Rect(0, 0, work.Width / display.Scale, work.Height / display.Scale));
     }
+
+    private bool Covers(Rect work) => GetWindowRect(new WindowInteropHelper(this).Handle, out var at)
+        && at.Left == (int)work.X && at.Top == (int)work.Y && at.Right - at.Left == (int)work.Width && at.Bottom - at.Top == (int)work.Height;
 
     /// <summary>Takes this board off the screen for good: widgets stop, and the window closes.</summary>
     public void Retire()
@@ -202,6 +206,7 @@ internal sealed partial class BoardWindow : Window
         _carried = null;
         if (_tile is not null && (!Board.Tiles.Contains(_tile) || (!_pulling && _tile.Page != Board.Page))) Abandon();
         foreach (var gone in _widgets.Keys.Where(t => !Board.Tiles.Contains(t)).ToList()) _widgets.Remove(gone);
+        var typing = System.Windows.Input.Keyboard.FocusedElement as TextBox;
         _canvas.Children.Clear();
         _views.Clear();
         Look.Scene(Board.Root);
@@ -210,6 +215,7 @@ internal sealed partial class BoardWindow : Window
         _ghost.BorderBrush = Look.Dim;
         _canvas.Children.Add(_ghost);
         foreach (var t in Board.Tiles.Where(t => t.Page == Board.Page)) Add(t);
+        if (typing is not null && _canvas.IsAncestorOf(typing)) typing.Focus(); // redrawn around someone typing
         AddPageDots();
         if (Editing && !Previewing) AddToolbar();
         ShowOverlay();
@@ -287,7 +293,8 @@ internal sealed partial class BoardWindow : Window
 
     private FrameworkElement Widget(Tile t)
     {
-        var key = (t.W, t.H, t.Kind + string.Join(";", t.Options.Select(o => o.Key + "=" + o.Value)) + string.Join(";", t.Blocks ?? new()), Look.Theme);
+        // What is typed into a note is already in its box: it must not bring a new box mid-word.
+        var key = (t.W, t.H, t.Kind + string.Join(";", t.Options.Where(o => t.Kind != "notes" || o.Key != "text").Select(o => o.Key + "=" + o.Value)) + string.Join(";", t.Blocks ?? new()), Look.Theme);
         if (_widgets.TryGetValue(t, out var kept) && kept.Key == key)
         {
             (kept.Element.Parent as Panel)?.Children.Remove(kept.Element);
@@ -610,6 +617,12 @@ internal sealed partial class BoardWindow : Window
 
     [System.Runtime.InteropServices.DllImport("user32.dll")]
     private static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int w, int h, int flags);
+
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+    private struct Corners { public int Left, Top, Right, Bottom; }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern bool GetWindowRect(IntPtr window, out Corners at);
 
     [System.Runtime.InteropServices.DllImport("dwmapi.dll")]
     private static extern int DwmSetWindowAttribute(IntPtr window, int attribute, ref int value, int size);

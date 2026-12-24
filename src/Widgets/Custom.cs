@@ -56,6 +56,17 @@ internal static partial class Widgets
             root.Children.Add(hint);
             return root;
         }
+        // Made smaller on the desktop, a widget shows what still has a place; the rest returns with the size.
+        var taken = new List<Int32Rect>();
+        blocks = blocks.Where(b =>
+        {
+            var probe = new Border();
+            Seat(probe, b, t.W, t.H);
+            var (x, y, bw, bh) = (Grid.GetColumn(probe), Grid.GetRow(probe), Grid.GetColumnSpan(probe), Grid.GetRowSpan(probe));
+            if (taken.Any(o => x < o.X + o.Width && o.X < x + bw && y < o.Y + o.Height && o.Y < y + bh)) return false;
+            taken.Add(new Int32Rect(x, y, bw, bh));
+            return true;
+        }).ToList();
         var hosts = blocks.Select(b =>
         {
             var host = new Border { Margin = new Thickness(3), ClipToBounds = true, Background = Brushes.Transparent };
@@ -69,10 +80,11 @@ internal static partial class Widgets
             foreach (var (b, host, shown) in hosts)
             {
                 var content = data.GetValueOrDefault(b.Source);
-                var now = Signature(b, content);
+                var gone = content is null && data.ContainsKey(b.Source); // read, and nothing there
+                var now = gone ? "gone" : Signature(b, content);
                 if (now == shown[0]) continue; // a block that has not changed keeps its place under the pointer
                 shown[0] = now;
-                host.Child = BlockView(b, content);
+                host.Child = BlockView(b, gone ? new Content("Not found", "—", "not found") : content);
             }
         }
 
@@ -80,7 +92,7 @@ internal static partial class Widgets
         var sources = blocks.Select(b => b.Source).Where(s => s is not (Sources.Button or Sources.Text)).Distinct().ToList();
         Draw(new Dictionary<string, Content?>());
         if (sources.Count > 0)
-            Live(root, 5, async () =>
+            Live(root, sources.All(s => s == Sources.System) ? 2 : 5, async () =>
             {
                 if (busy) return;
                 busy = true;
@@ -139,7 +151,7 @@ internal static partial class Widgets
         if (b.Piece == "list")
         {
             var list = new StackPanel { Background = Brushes.Transparent };
-            var room = b.H * 44.0 / 19;
+            var room = (b.H * 44.0 - 8) / 19;
             foreach (var row in content.Rows)
             {
                 room -= row.Progress is null ? 1 : 1.6;
@@ -153,7 +165,7 @@ internal static partial class Widgets
 
         var figure = content.Figures.FirstOrDefault(f => b.Piece == "stat:" + f.Key);
         if (figure is null) { Add("—", 14, Look.Dim); return centre; }
-        Add(figure.Value, b.H > 1 && b.W > 2 ? 22 : figure.Value.Length > 7 ? 11 : 15, Look.Ink);
+        Add(figure.Value, b.H > 1 && b.W > 2 ? 22 : figure.Value.Length > 7 || (b.W == 1 && figure.Value.Length > 3) ? 10 : 15, Look.Ink);
         if (b.H > 1) Add(figure.Label, 9, Look.Dim);
         if (figure.Progress is { } part)
         {

@@ -33,8 +33,11 @@ internal sealed class SearchWindow : Window
         SizeToContent = SizeToContent.Height;
         Background = Look.Surface;
         UseLayoutRounding = true;
-        var area = SystemParameters.WorkArea;
-        (Left, Top) = (area.Left + (area.Width - Width) / 2, area.Top + area.Height * 0.18);
+        // On the monitor the pointer is on, which is where the person is looking.
+        var pointer = Display.Pointer;
+        Left = -10000; // placed once the size is known
+        ContentRendered += (_, _) => Display.Place(this, pointer,
+            (work, size, _) => new Point(work.X + (work.Width - size.Width) / 2, work.Y + work.Height * 0.18));
 
         _box = new TextBox
         {

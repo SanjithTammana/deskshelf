@@ -13,6 +13,7 @@ internal static class Feed
         public DateTime At;
         public Task<string>? Task;
         public string? Good;
+        public DateTime GoodAt;
         public bool Failed;
     }
 
@@ -27,6 +28,9 @@ internal static class Feed
     /// <summary>How an address is fetched. Tests answer from memory instead.</summary>
     public static Func<Uri, Task<string>> Fetch = address => Http.Value.GetStringAsync(address);
 
+    /// <summary>The time answers are dated by. Tests move it.</summary>
+    public static Func<DateTime> Now = () => DateTime.UtcNow;
+
     public static Uri? Https(string address)
     {
         address = address.Trim();
@@ -35,8 +39,8 @@ internal static class Feed
     }
 
     /// <summary>The latest answer, asking again once it is older than <paramref name="fresh"/>. When asking
-    /// fails, the last good answer stands; null means there has never been one.</summary>
-    public static async Task<(string? Text, bool Failed)> Read(Uri address, TimeSpan fresh)
+    /// fails, the last good answer stands, but no longer than <paramref name="keep"/>; null means there is none.</summary>
+    public static async Task<(string? Text, bool Failed)> Read(Uri address, TimeSpan fresh, TimeSpan? keep = null)
     {
         var key = address.AbsoluteUri;
         if (!Kept.TryGetValue(key, out var entry))
@@ -48,20 +52,21 @@ internal static class Feed
         var wait = entry.Failed ? TimeSpan.FromMinutes(1) : fresh; // try again soon after a failure
         try
         {
-            if (entry.Task is null || (entry.Task.IsCompleted && DateTime.UtcNow - entry.At >= wait))
+            if (entry.Task is null || (entry.Task.IsCompleted && Now() - entry.At >= wait))
             {
-                entry.At = DateTime.UtcNow;
+                entry.At = Now();
                 entry.Task = Fetch(address);
             }
             entry.Good = await entry.Task;
-            entry.Failed = false;
+            (entry.GoodAt, entry.Failed) = (entry.At, false);
         }
         catch (Exception e)
         {
             if (!entry.Failed) Log.Write($"feed: {e.GetType().Name} {(e as HttpRequestException)?.StatusCode}");
             entry.Failed = true;
         }
-        return (entry.Good, entry.Failed);
+        var tooOld = entry.Failed && keep is { } longest && Now() - entry.GoodAt > longest;
+        return (tooOld ? null : entry.Good, entry.Failed);
     }
 
     public static void Forget() => Kept.Clear();

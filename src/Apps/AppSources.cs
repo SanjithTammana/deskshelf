@@ -35,7 +35,12 @@ internal static class AppSources
     internal static double? Number(this JsonElement? element) =>
         element is { ValueKind: JsonValueKind.Number } n && n.TryGetDouble(out var d) ? d : null;
 
-    internal static string? Text(this JsonElement? element) => element is { ValueKind: JsonValueKind.String } s ? s.GetString() : null;
+    internal static string? Text(this JsonElement? element)
+    {
+        if (element is not { ValueKind: JsonValueKind.String } s) return null;
+        try { return s.GetString(); }
+        catch (InvalidOperationException) { return null; } // half of a two-part character
+    }
 }
 
 // ---- Claude: today's tokens and the sessions at work ----
@@ -73,7 +78,7 @@ internal sealed class ClaudeReader
                 try { ReadNew(file, seen, now.Date); }
                 catch (Exception e) when (e is IOException or UnauthorizedAccessException) { continue; }
                 // Helpers spawned by a session write their own files; they are not sessions of their own.
-                if (!file.FullName.Contains("subagents", StringComparison.OrdinalIgnoreCase) && seen.Project is not null)
+                if (!Path.GetRelativePath(folder, file.FullName).Contains("subagents", StringComparison.OrdinalIgnoreCase) && seen.Project is not null)
                     sessions.Add(new Session(seen.Project, file.LastWriteTime, now - file.LastWriteTime < AppSources.Working));
             }
             return new ClaudeToday(_tokens, _output, sessions.OrderByDescending(s => s.LastWrite).ToList());
@@ -127,10 +132,11 @@ internal sealed class ClaudeReader
                 || at.ToLocalTime() < today) return;
             var id = message.Get("id").Text() ?? root.Get("requestId").Text();
             if (id is not null && !_counted.Add(id)) return;
-            var output = (long)(used.Get("output_tokens").Number() ?? 0);
+            long Count(string name) => (long)Math.Clamp(used.Get(name).Number() ?? 0, 0, 1e12);
+            var output = Count("output_tokens");
             _output += output;
             // Text read back from the cache is left out: it would swamp everything else.
-            _tokens += output + (long)(used.Get("input_tokens").Number() ?? 0) + (long)(used.Get("cache_creation_input_tokens").Number() ?? 0);
+            _tokens += output + Count("input_tokens") + Count("cache_creation_input_tokens");
         }
         catch (JsonException) { }
     }
@@ -293,6 +299,8 @@ internal static class WidgetFile
     private static string Cut(string text)
     {
         var clean = string.Concat(text.Select(c => char.IsControl(c) ? ' ' : c));
-        return clean.Length <= MostText ? clean : clean[..MostText] + "…";
+        if (clean.Length <= MostText) return clean;
+        var end = char.IsHighSurrogate(clean[MostText - 1]) ? MostText - 1 : MostText; // never half a character
+        return clean[..end] + "…";
     }
 }

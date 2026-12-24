@@ -16,7 +16,7 @@ internal static partial class Widgets
         // Looked at often, so pulling the cable shows at once; drawn again only when something changed.
         Live(box, 2, () =>
         {
-            GetSystemPowerStatus(out var power);
+            if (!GetSystemPowerStatus(out var power)) power = new PowerStatus { AC = 255, Flag = 255, Percent = 255 };
             if (box.Child is not null && shown == (power.AC, power.Flag, power.Percent)) return;
             shown = (power.AC, power.Flag, power.Percent);
             var level = power.Percent > 100 ? 1 : power.Percent / 100.0;
@@ -29,7 +29,7 @@ internal static partial class Widgets
                 ring.Children.Add(dot);
             }
             var middle = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-            var number = Look.Label(power.Percent > 100 ? "AC" : $"{power.Percent}%", 16);
+            var number = Look.Label(power.Percent <= 100 ? $"{power.Percent}%" : power.AC == 1 ? "AC" : "—", 16);
             middle.Children.Add(number);
             if (PowerWords(power.AC, power.Flag, power.Percent) is { Length: > 0 } words) middle.Children.Add(Look.Label(words, 7));
             ring.Children.Add(middle);

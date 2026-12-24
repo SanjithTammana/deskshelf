@@ -143,6 +143,12 @@ internal static class Program
             if (window.Board.Match.Applied) ApplyToWindows(window); // the wallpaper is drawn to size
         };
         void Changed() => window.Dispatcher.BeginInvoke(() => { settle.Stop(); settle.Start(); });
+        // .NET holds on to the time zone and formats it first saw; a journey or a setting must show at once.
+        Microsoft.Win32.SystemEvents.TimeChanged += (_, _) => TimeZoneInfo.ClearCachedData();
+        Microsoft.Win32.SystemEvents.UserPreferenceChanged += (_, e) =>
+        {
+            if (e.Category == Microsoft.Win32.UserPreferenceCategory.Locale) System.Globalization.CultureInfo.CurrentCulture.ClearCachedData();
+        };
         Microsoft.Win32.SystemEvents.DisplaySettingsChanged += (_, _) => Changed();
         Microsoft.Win32.SystemEvents.UserPreferenceChanged += (_, e) => { if (e.Category == Microsoft.Win32.UserPreferenceCategory.Desktop) Changed(); };
     }

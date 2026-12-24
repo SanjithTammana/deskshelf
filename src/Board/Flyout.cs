@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -50,14 +49,11 @@ internal sealed class Flyout : Window
             catch (Exception e) { Log.Write($"launch failed: {e.GetType().Name} {e.HResult:X8}"); }
         });
 
-        GetCursorPos(out var cursor);
+        var cursor = Display.Pointer;
         ContentRendered += (_, _) =>
         {
-            var toDip = PresentationSource.FromVisual(this)!.CompositionTarget.TransformFromDevice;
-            var at = toDip.Transform(new Point(cursor.X, cursor.Y));
-            var work = SystemParameters.WorkArea;
-            Left = Math.Clamp(at.X - ActualWidth / 2, work.Left + 8, work.Right - ActualWidth - 8);
-            Top = work.Bottom - ActualHeight - 8;
+            // Above the taskbar that was clicked, whichever monitor it is on.
+            Display.Place(this, cursor, (work, size, scale) => Above(cursor, work, size, 8 * scale));
             Activate();
         };
         Closing += (_, _) => _closing = true; // closed by Windows: losing focus must not close it again
@@ -65,13 +61,14 @@ internal sealed class Flyout : Window
         KeyDown += (_, e) => { if (e.Key == Key.Escape) Dismiss(); };
     }
 
+    internal static Point Above(Point cursor, Rect work, Size size, double gap) => new(
+        Math.Max(work.Left + gap, Math.Min(cursor.X - size.Width / 2, work.Right - size.Width - gap)),
+        Math.Max(work.Top, work.Bottom - size.Height - gap));
+
     private void Dismiss()
     {
         if (_closing) return;
         _closing = true;
         Close();
     }
-
-    [StructLayout(LayoutKind.Sequential)] private struct POINT { public int X, Y; }
-    [DllImport("user32.dll")] private static extern bool GetCursorPos(out POINT p);
 }

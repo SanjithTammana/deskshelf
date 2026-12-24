@@ -117,16 +117,8 @@ internal static class Ics
                 case "DTSTART":
                     if (Time(value, parameters, local) is var (start, zone, allDay)) (now.Start, now.Zone, now.AllDay, now.HasStart) = (start, zone, allDay, true);
                     break;
-                case "DTEND":
-                    if (Time(value, parameters, local) is var (end, endZone, endDay))
-                    {
-                        // The end may be written in another zone; keep it in the start's.
-                        now.End = endDay || endZone.Equals(now.Zone) ? end
-                            : TimeZoneInfo.ConvertTime(DateTime.SpecifyKind(end, DateTimeKind.Unspecified), endZone, now.Zone);
-                        now.HasEnd = true;
-                    }
-                    break;
-                case "EXDATE" or "RDATE" or "RECURRENCE-ID":
+                // Read once the whole event is known: the start, whose zone the end is kept in, may come later.
+                case "DTEND" or "EXDATE" or "RDATE" or "RECURRENCE-ID":
                     now.Later.Add((name, parameters, value));
                     break;
             }
@@ -137,6 +129,15 @@ internal static class Ics
     // Dates left out, added, or replaced by this event.
     private static void Occasions(Raw e, string name, Dictionary<string, string> parameters, string value, TimeZoneInfo local)
     {
+        if (name == "DTEND")
+        {
+            if (Time(value, parameters, local) is not var (end, endZone, endDay)) return;
+            var written = DateTime.SpecifyKind(end, DateTimeKind.Unspecified);
+            if (!endDay && endZone.IsInvalidTime(written)) written = written.AddHours(1); // skipped by the clocks
+            e.End = endDay || endZone.Equals(e.Zone) ? end : TimeZoneInfo.ConvertTime(written, endZone, e.Zone);
+            e.HasEnd = true;
+            return;
+        }
         foreach (var one in value.Split(','))
         {
             if (Time(one, parameters, local) is not var (at, zone, day)) continue;

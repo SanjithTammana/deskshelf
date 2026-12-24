@@ -27,6 +27,8 @@ internal static partial class Widgets
         var arm = "";
         var busy = false;
         Action refresh = () => { };
+        var listed = new List<Row>();
+        Action draw = () => { };
 
         var open = Look.Button("Open", () => Start("taskmgr.exe"), radius: 8);
         open.Padding = new Thickness(6, 1, 6, 1);
@@ -55,7 +57,6 @@ internal static partial class Widgets
             busy = true;
             var seconds = Math.Max(0.1, last.Elapsed.TotalSeconds);
             last.Restart();
-            var byCpu = Option(t, "sort", "mem") == "cpu";
             List<Row> list;
             try { list = await Task.Run(() => Sample(times, seconds)); }
             catch (Exception e)
@@ -64,9 +65,18 @@ internal static partial class Widgets
                 busy = false;
                 return;
             }
+            busy = false;
+            listed = list;
+            // Redrawing under a held button would swallow the click, and rows must not move while End is showing.
+            if (root.IsMouseOver && (System.Windows.Input.Mouse.LeftButton == System.Windows.Input.MouseButtonState.Pressed || arm != "")) return;
+            draw();
+        };
+        draw = () =>
+        {
+            var byCpu = Option(t, "sort", "mem") == "cpu";
             var count = (int)((t.H * Look.Cell + (t.H - 1) * Look.Gap - 52) / 21);
             rows.Children.Clear();
-            foreach (var p in list.OrderByDescending(r => byCpu ? r.Cpu : r.Memory).Take(count))
+            foreach (var p in listed.OrderByDescending(r => byCpu ? r.Cpu : r.Memory).Take(count))
             {
                 var line = new DockPanel { Height = 21 };
                 if (!Protected.Contains(p.Name))
@@ -74,10 +84,11 @@ internal static partial class Widgets
                     var armed = arm == p.Name;
                     var end = Look.Button(armed ? "End" : "×", () =>
                     {
-                        if (arm != p.Name) { arm = p.Name; refresh(); return; }
+                        if (!armed || arm != p.Name) { arm = p.Name; draw(); return; }
                         arm = "";
                         foreach (var id in p.Ids)
-                            try { using var process = Process.GetProcessById(id); process.Kill(); }
+                            // The number may belong to another program by now.
+                            try { using var process = Process.GetProcessById(id); if (process.ProcessName.Equals(p.Name, StringComparison.OrdinalIgnoreCase)) process.Kill(); }
                             catch (Exception e) { Log.Write($"end task failed: {e.GetType().Name}"); }
                         refresh();
                     }, armed, 7);
@@ -105,9 +116,9 @@ internal static partial class Widgets
                 line.Children.Add(name);
                 rows.Children.Add(line);
             }
-            busy = false;
         };
-        root.MouseLeave += (_, _) => arm = "";
+        sort.Click += (_, _) => { arm = ""; draw(); };
+        root.MouseLeave += (_, _) => { if (arm == "") return; arm = ""; draw(); };
         Live(root, 2.5, () => refresh());
         return root;
     }
@@ -136,6 +147,8 @@ internal static partial class Widgets
                     }
                     catch (InvalidOperationException) { }
                 }
+            var alive = found.Select(f => f.Id).ToHashSet();
+            foreach (var gone in times.Keys.Where(id => !alive.Contains(id)).ToList()) times.Remove(gone);
         }
         return found.GroupBy(f => f.Name)
             .Select(g => new Row(g.Key, g.Sum(f => f.Cpu), g.Sum(f => f.Memory), g.Select(f => f.Id).ToArray()))

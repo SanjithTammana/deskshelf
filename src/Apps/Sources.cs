@@ -41,7 +41,7 @@ internal static class Sources
     {
         AppRef? app;
         lock (Known)
-            if (!Known.TryGetValue(path, out app))
+            if (!Known.TryGetValue(path, out app) || (app.Exe is not null && !global::System.IO.File.Exists(app.Exe)))
             {
                 app = AppProbe.Resolve(path);
                 if (Apps.Latest is not null) Known[path] = app;
@@ -113,7 +113,7 @@ internal static class Sources
             new("date", now.ToString("ddd d MMM", CultureInfo.CurrentCulture), Key: "date")
         };
         var (idle, busy) = Widgets.ProcessorTimes();
-        var share = busy > _busy ? Math.Clamp(1 - (double)(idle - _idle) / (busy - _busy), 0, 1) : 0;
+        var share = _busy > 0 && busy > _busy ? Math.Clamp(1 - (double)(idle - _idle) / (busy - _busy), 0, 1) : 0;
         (_idle, _busy) = (idle, busy);
         stats.Add(new Item("processor", $"{share * 100:0}%", share, Key: "cpu"));
         var memory = Widgets.MemoryLoad();
@@ -121,7 +121,7 @@ internal static class Sources
         try
         {
             var drive = new DriveInfo(global::System.IO.Path.GetPathRoot(Environment.SystemDirectory)!);
-            var used = 1 - (double)drive.AvailableFreeSpace / drive.TotalSize;
+            var used = drive.TotalSize > 0 ? 1 - (double)drive.AvailableFreeSpace / drive.TotalSize : 0;
             stats.Add(new Item("disk used", $"{used * 100:0}%", used, Key: "disk"));
             stats.Add(new Item("disk free", $"{drive.AvailableFreeSpace >> 30} GB", Key: "free"));
         }
