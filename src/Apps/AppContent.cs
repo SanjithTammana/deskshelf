@@ -40,9 +40,8 @@ internal static class AppContent
             rows.AddRange(AppProbe.Recent(id, Most - Math.Min(rows.Count, 6))
                 .Where(r => windows.All(w => !w.Title.StartsWith(r.Name, StringComparison.OrdinalIgnoreCase)))
                 .Select(r => new Item(r.Name, Tap: new Tap(Open: r.Target, Arguments: r.Arguments, With: app.Exe))));
-        var basic = new Content(app.Name,
-            windows.Count > 0 ? windows.Count.ToString() : "",
-            windows.Count == 0 ? "not open" : windows.Count == 1 ? "window open" : "windows open",
+        var basic = new Content(app.Name, "",
+            windows.Count == 0 ? "not open" : $"{windows.Count} open",
             rows,
             // The widget's face takes you to the app: its window if it has one, else it starts it.
             windows.Count > 0 ? new Tap(Window: windows[0].Handle) : new Tap(App: app.Path));

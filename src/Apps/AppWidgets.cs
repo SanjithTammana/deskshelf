@@ -41,6 +41,22 @@ internal static partial class Widgets
             root.Cursor = face is null ? null : Cursors.Hand;
             root.Children.Clear();
 
+            // With nothing to list, the widget is the app's icon, large, the way an app looks anywhere else.
+            if (content is { Value.Length: 0 } && icon is not null && Board.Exists(icon) && (t.W == 1 || content.Rows.Count == 0))
+            {
+                var middle = new StackPanel { VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center };
+                middle.Children.Add(Look.Icon(icon, Look.Theme.Recolor, Math.Min(t.W, t.H) == 1 ? 34 : 56));
+                foreach (var (text, size, colour) in new[] { (content.Title, 10.0, Look.Ink), (content.Caption, 9.0, Look.Dim) })
+                {
+                    if (t.W == 1 && text == content.Title) continue;
+                    var line = Look.Text(text, size, colour);
+                    (line.HorizontalAlignment, line.Margin) = (HorizontalAlignment.Center, new Thickness(0, 3, 0, 0));
+                    middle.Children.Add(line);
+                }
+                root.Children.Add(middle);
+                return;
+            }
+
             var head = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = t.W == 1 ? HorizontalAlignment.Center : HorizontalAlignment.Left };
             if (icon is not null && Board.Exists(icon))
             {
@@ -69,7 +85,7 @@ internal static partial class Widgets
                 caption.HorizontalAlignment = centre;
                 body.Children.Add(caption);
             }
-            if (t.H < 2) return;
+            if (t.W == 1) return;
             // Height left for rows, in units of one plain row.
             var room = (t.H * Look.Cell + (t.H - 1) * Look.Gap - 40 - (content.Value.Length > 0 ? 48 : 14)) / 19;
             var list = new StackPanel { Margin = new Thickness(0, 5, 0, 0) };

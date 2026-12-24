@@ -184,6 +184,24 @@ internal static class Look
         return button;
     }
 
+    /// <summary>A slim scrollbar in the theme's colours, in place of Windows' white one.</summary>
+    public static Style ScrollStyle()
+    {
+        var xaml = """
+<Style xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" TargetType="ScrollBar">
+  <Setter Property="OverridesDefaultStyle" Value="True"/>
+  <Setter Property="Width" Value="8"/>
+  <Setter Property="MinWidth" Value="8"/>
+  <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ScrollBar">
+    <Track x:Name="PART_Track" IsDirectionReversed="True" Margin="2,0,0,0">
+      <Track.Thumb><Thumb><Thumb.Template><ControlTemplate TargetType="Thumb"><Border Background="EDGE" CornerRadius="3"/></ControlTemplate></Thumb.Template></Thumb></Track.Thumb>
+    </Track>
+  </ControlTemplate></Setter.Value></Setter>
+</Style>
+""".Replace("EDGE", ((SolidColorBrush)Edge).Color.ToString());
+        return (Style)System.Windows.Markup.XamlReader.Parse(xaml);
+    }
+
     public static ResourceDictionary MenuStyle()
     {
         string Hex(Brush b) => ((SolidColorBrush)b).Color.ToString();

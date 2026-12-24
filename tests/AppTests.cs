@@ -5,12 +5,17 @@ namespace DeskShelf;
 /// <summary>Made-up files of other programs, for the tests and the demo pictures.</summary>
 internal static class FakeApps
 {
-    /// <summary>Points every reader at folders under root, so nothing of the person's own is read.</summary>
+    public static readonly Func<List<OpenWindow>> RealWindows = AppProbe.Windows;
+    public static readonly Func<string, int, List<RecentItem>> RealRecent = AppProbe.Recent;
+
+    /// <summary>Points every reader at made-up data, so nothing of the person's own is read or drawn.</summary>
     public static void Make(string root, DateTime now)
     {
         if (Directory.Exists(root)) Directory.Delete(root, true);
         AppSources.Home = Path.Combine(root, "home");
         AppSources.Roaming = Path.Combine(root, "roaming");
+        AppProbe.Windows = () => new();
+        AppProbe.Recent = (_, _) => new();
         string Stamp(DateTime t) => t.ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ss.fffZ", CultureInfo.InvariantCulture);
         string Reply(string id, DateTime at, long input, long output, string cwd) =>
             $"{{\"cwd\":{System.Text.Json.JsonSerializer.Serialize(cwd)},\"timestamp\":\"{Stamp(at)}\",\"message\":{{\"id\":\"{id}\",\"usage\":{{\"input_tokens\":{input},\"output_tokens\":{output},\"cache_creation_input_tokens\":1000,\"cache_read_input_tokens\":999999}}}}}}\n";
@@ -103,7 +108,7 @@ internal static class AppTests
         check(AppContent.Short(950) == "950" && AppContent.Short(12_400) == "12k" && AppContent.Short(1_240_000) == 1.24.ToString("0.0") + "M", "big numbers are shortened");
 
         // ---- one widget for any app ----
-        var (realWindows, realRecent) = (AppProbe.Windows, AppProbe.Recent);
+        var (fakeWindows, fakeRecent) = (AppProbe.Windows, AppProbe.Recent);
         var editor = Path.Combine(root, "Editor.exe");
         var recent = Path.Combine(root, "notes.txt");
         var opened = new List<OpenWindow> { new((IntPtr)11, "draft.txt - Editor", editor, null), new((IntPtr)12, "other", @"C:\other.exe", null), new((IntPtr)13, "Chat", null, "Claude_abc!Claude") };
@@ -111,11 +116,11 @@ internal static class AppTests
         AppProbe.Recent = (id, most) => id == editor ? new() { new("notes.txt", recent), new("draft.txt", recent) } : new();
 
         var any = AppContent.Of(new AppRef(editor, "Editor", editor, editor), now);
-        check(any is { Title: "Editor", Value: "1" } && any.Rows.Select(r => r.Label).SequenceEqual(new[] { "draft.txt - Editor", "notes.txt" })
+        check(any is { Title: "Editor", Value: "", Caption: "1 open" } && any.Rows.Select(r => r.Label).SequenceEqual(new[] { "draft.txt - Editor", "notes.txt" })
             && any.Rows[0] is { Live: true, Tap.Window: 11 } && any.Rows[1].Tap is { } tap && tap.Open == recent && tap.With == editor,
             "any app shows its open windows, then what it had open lately");
         var shut = AppContent.Of(new AppRef(@"C:\tools\Closed.exe", "Closed", null, @"C:\tools\Closed.exe"), now);
-        check(shut is { Value: "", Caption: "not open" } && shut.Tap?.App == @"C:\tools\Closed.exe", "a closed app's widget starts it");
+        check(shut is { Caption: "not open" } && shut.Tap?.App == @"C:\tools\Closed.exe", "a closed app's widget starts it");
         check(AppProbe.Owns(new AppRef("x", "Claude", "Claude_abc!Claude", null), opened[2]) && !AppProbe.Owns(new AppRef("x", "Claude", "Claude_abc!Claude", null), opened[0]),
             "windows of a Store app are told apart by its identity");
 
@@ -153,7 +158,7 @@ internal static class AppTests
                 drawn++;
             }
         }
-        check(window.OfferedApps(8).Contains(editor), "apps on the screen are offered in the gallery");
+        check(window.OfferedApps(16).Contains(editor), "apps on the screen are offered in the gallery");
         window.ShowGallery();
         check(drawn == 12 && window.PanelBounds.Width > 0, $"the gallery and every app widget size draw ({drawn})");
         window.CloseOverlay();
@@ -161,8 +166,8 @@ internal static class AppTests
         window.AddAppWidget(editor, null);
         check(window.Board.Tiles.Count == before + 1 && window.Board.Tiles.Last() is { Kind: "app", W: 2, H: 2 }, "an app's widget is added from its icon");
         window.Retire();
-        (AppProbe.Windows, AppProbe.Recent) = (realWindows, realRecent);
-        check(AppProbe.Aside(() => AppProbe.Recent("Microsoft.Windows.Explorer", 5)).GetAwaiter().GetResult().Count <= 5 && AppProbe.Windows().All(w => w.Handle != IntPtr.Zero),
+        (AppProbe.Windows, AppProbe.Recent) = (fakeWindows, fakeRecent);
+        check(AppProbe.Aside(() => FakeApps.RealRecent("Microsoft.Windows.Explorer", 5)).GetAwaiter().GetResult().Count <= 5 && FakeApps.RealWindows().All(w => w.Handle != IntPtr.Zero),
             "Windows' own lists of recent items and open windows can be read");
     }
 }

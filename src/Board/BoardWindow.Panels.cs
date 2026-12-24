@@ -119,6 +119,7 @@ internal sealed partial class BoardWindow
         head.Children.Add(close);
         head.Children.Add(Look.Text("⠿  " + title.ToUpperInvariant(), 13));
         _scroller = new ScrollViewer { Content = body, VerticalScrollBarVisibility = _side ? ScrollBarVisibility.Hidden : ScrollBarVisibility.Auto };
+        _scroller.Resources[typeof(System.Windows.Controls.Primitives.ScrollBar)] = Look.ScrollStyle();
         var stack = new DockPanel();
         DockPanel.SetDock(head, Dock.Top);
         stack.Children.Add(head);
@@ -176,26 +177,43 @@ internal sealed partial class BoardWindow
     public void ShowGallery() => Sheet(() =>
     {
         var apps = new WrapPanel { Width = 4 * 208 };
-        foreach (var path in OfferedApps(8)) Card(apps, "app", Board.Stem(path), new() { ["app"] = path });
+        var offered = OfferedApps(16);
+        foreach (var path in offered.Take(4)) Card(apps, "app", Board.Stem(path), new() { ["app"] = path });
         foreach (var file in WidgetFile.Names())
             Card(apps, "feed", WidgetFile.Read(file, DateTime.Now)?.Title ?? Path.GetFileNameWithoutExtension(file), new() { ["file"] = file });
 
         var own = new WrapPanel { Width = 4 * 208 };
         foreach (var kind in Widgets.All.Where(k => k.Id is not ("app" or "feed"))) Card(own, kind.Id, kind.Title, new());
 
-        var other = Look.Button("Widget for another app…", () => ShowApps(AddAppWidget, "Choose an app"));
-        (other.HorizontalAlignment, other.Margin) = (HorizontalAlignment.Left, new Thickness(0, 0, 0, 18));
+        // The other apps take a line each rather than a whole preview, so the gallery stays short.
+        var more = new WrapPanel { Width = 4 * 208, Margin = new Thickness(0, 0, 0, 16) };
+        void Chip(FrameworkElement content, Action run)
+        {
+            var chip = Look.Button(content, run, radius: 12);
+            (chip.Padding, chip.Margin) = (new Thickness(10, 5, 10, 5), new Thickness(0, 0, 8, 8));
+            more.Children.Add(chip);
+        }
+        foreach (var path in offered.Skip(4))
+        {
+            var line = new StackPanel { Orientation = Orientation.Horizontal };
+            var picture = Look.Icon(path, Look.Theme.Recolor, 16);
+            picture.Margin = new Thickness(0, 0, 7, 0);
+            line.Children.Add(picture);
+            line.Children.Add(Look.Text(Board.Stem(path), 10));
+            Chip(line, () => AddAppWidget(path, null));
+        }
+        Chip(Look.Text("Another app…", 10), () => ShowApps(AddAppWidget, "Choose an app"));
 
         var body = new StackPanel();
         void Section(string title, FrameworkElement content)
         {
             var label = Look.Label(title, 10);
-            (label.Foreground, label.Margin) = (Look.Dim, new Thickness(2, 0, 0, 8));
+            (label.Foreground, label.Margin, label.MaxWidth, label.HorizontalAlignment) = (Look.Dim, new Thickness(2, 0, 0, 8), 400, HorizontalAlignment.Left);
             body.Children.Add(label);
             body.Children.Add(content);
         }
         Section("Your apps", apps);
-        body.Children.Add(other);
+        body.Children.Add(more);
         Section("On your desktop", own);
         return ("Add a widget", body, null);
     });
@@ -232,7 +250,14 @@ internal sealed partial class BoardWindow
         var extra = installed.Where(a => AppContent.HasExtra(new AppRef(Board.StorePrefix + a.Id, a.Name, a.Id, AppProbe.ExeOf(a.Id))))
             .OrderBy(a => a.Name, StringComparer.CurrentCultureIgnoreCase).Select(a => (Path: Board.StorePrefix + a.Id, a.Name)).ToList();
         foreach (var (path, name) in extra) Board.Names.TryAdd(path, name);
-        var mine = Board.Root.AllTiles.SelectMany(t => t.Apps).Where(Board.Exists);
+        // Of those on a screen, ones with a window or a recent item go first: their widgets have something in them.
+        var windows = AppProbe.Windows();
+        var mine = Board.Root.AllTiles.SelectMany(t => t.Apps).Where(Board.Exists).Distinct(StringComparer.OrdinalIgnoreCase).Take(30)
+            .OrderBy(path =>
+            {
+                var app = AppProbe.Resolve(path);
+                return windows.Any(w => AppProbe.Owns(app, w)) || (app.AppId is { } id && AppProbe.Recent(id, 1).Count > 0) ? 0 : 1;
+            }).ToList();
         var found = new List<string>();
         var names = new HashSet<string>(StringComparer.CurrentCultureIgnoreCase);
         foreach (var path in extra.Select(e => e.Path).Concat(mine))
@@ -340,7 +365,9 @@ internal sealed partial class BoardWindow
 
         var body = new StackPanel { Width = 460 };
         body.Children.Add(search);
-        body.Children.Add(new ScrollViewer { Content = results, Height = Math.Min(360, Height - 320), VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Margin = new Thickness(0, 8, 0, 0) });
+        var list = new ScrollViewer { Content = results, Height = Math.Min(360, Height - 320), VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Margin = new Thickness(0, 8, 0, 0) };
+        list.Resources[typeof(System.Windows.Controls.Primitives.ScrollBar)] = Look.ScrollStyle();
+        body.Children.Add(list);
         body.Children.Add(browse);
         var hint = Look.Text("You can also drag a file or folder from Explorer onto the desktop.", 9.5, Look.Dim);
         hint.Margin = new Thickness(0, 10, 0, 0);

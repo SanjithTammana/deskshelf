@@ -6,8 +6,8 @@ using System.Windows.Media.Imaging;
 namespace DeskShelf;
 
 /// <summary>
-/// Draws the pictures in the README from a made-up desktop: only apps that come with Windows, an
-/// invented calendar and canned weather, so nothing of anyone's ends up in them.
+/// Draws the pictures in the README from a made-up desktop: apps that come with Windows, an invented
+/// calendar, canned weather and made-up app data, so nothing of anyone's ends up in them.
 /// </summary>
 internal static class Demo
 {
@@ -58,6 +58,23 @@ internal static class Demo
         Feed.Fetch = _ => Task.FromResult("{\"current\":{\"temperature_2m\":18,\"weather_code\":2},\"daily\":{\"time\":[" + days +
             "],\"weather_code\":[2,0,61,3],\"temperature_2m_max\":[21,23,17,19],\"temperature_2m_min\":[12,13,11,10]}}");
 
+        // App widgets: made-up windows, files, sessions and limits.
+        FakeApps.Make(Path.Combine(data, "apps"), DateTime.Now);
+        var notepad = Find("Notepad");
+        AppProbe.Windows = () => new() { new((IntPtr)1, "shopping list.txt - Notepad", null, notepad?[Board.StorePrefix.Length..]) };
+        AppProbe.Recent = (id, most) => notepad is not null && id == notepad[Board.StorePrefix.Length..]
+            ? new() { new("packing.txt", "x"), new("meeting notes.txt", "x"), new("recipes.txt", "x"), new("ideas.txt", "x") } : new();
+        string Program(string name)
+        {
+            var file = Path.Combine(data, name + ".exe");
+            File.WriteAllText(file, "");
+            return file;
+        }
+        FakeApps.Feed("build.json", """
+            { "title": "Nightly build", "value": "passing", "caption": "written by a script",
+              "rows": [ { "label": "tests", "value": "209 of 209", "progress": 1 }, { "label": "coverage", "value": "82%", "progress": 0.82 } ] }
+            """);
+
         var window = new BoardWindow(board, Path.Combine(data, "board.json")) { Simulating = true };
         window.Show();
         window.Reflow(new Rect(0, 0, 1180, 720));
@@ -76,11 +93,26 @@ internal static class Demo
         Add(new Tile { Kind = "notes", W = 3, H = 2, Options = { ["text"] = "water the plants\nbook the train" } }, 0, 4);
         Add(new Tile { Kind = "battery" }, 3, 4);
         board.Tiles.RemoveAll(t => t.Kind == "apps" && t.Apps.Count == 0);
-        Add(new Tile { Apps = Named("Calculator"), Page = 1 }, 0, 0);
+        var page = 1;
+        if (notepad is not null) Add(new Tile { Kind = "app", W = 3, H = 3, Page = page, Options = { ["app"] = notepad } }, 0, 0);
+        Add(new Tile { Kind = "app", W = 3, H = 3, Page = page, Options = { ["app"] = Program("Claude") } }, 3, 0);
+        Add(new Tile { Kind = "app", W = 3, H = 2, Page = page, Options = { ["app"] = Program("Codex") } }, 6, 0);
+        Add(new Tile { Kind = "feed", W = 3, H = 2, Page = page, Options = { ["file"] = "build.json" } }, 6, 2);
+        var calculator = Find("Calculator");
+        if (calculator is not null) Add(new Tile { Kind = "app", W = 2, H = 2, Page = page, Options = { ["app"] = calculator } }, 9, 0);
+        if (notepad is not null) Add(new Tile { Kind = "app", W = 2, H = 1, Page = page, Options = { ["app"] = notepad } }, 9, 2);
         window.SetCity(weather, new Widgets.Place("Lisbon", "Portugal", 38.72, -9.14));
         window.Rebuild();
         await Task.Delay(2500);
         Picture(window.Surface, Path.Combine(output, "board.png"));
+
+        window.Board.Page = 1;
+        window.Rebuild();
+        await Task.Delay(2500);
+        Picture(window.Surface, Path.Combine(output, "widgets.png"));
+        window.Board.Page = 0;
+        window.Rebuild();
+        await Task.Delay(1000);
 
         window.Expand(tools);
         await Task.Delay(600);
