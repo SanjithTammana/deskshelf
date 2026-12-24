@@ -255,7 +255,7 @@ internal static class Installer
         var helper = Process.Start(start);
         // Until the helper holds the lock too, ours must not be let go. One that cannot manage that is
         // stopped: better a program left behind than a later install deleted.
-        if (helper is not null && !listening.WaitOne(TimeSpan.FromSeconds(30)))
+        if (helper is not null && !listening.WaitOne(TimeSpan.FromSeconds(90))) // a first PowerShell start can be very slow
         {
             Log.Write("uninstall: the helper did not start in time");
             helper.Kill();

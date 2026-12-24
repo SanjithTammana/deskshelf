@@ -12,6 +12,7 @@ internal static class SelfTest
 {
     public static void Run(Application app, string output)
     {
+        output = Path.GetFullPath(output); // Windows' shortcut calls refuse forward slashes
         Directory.CreateDirectory(output);
         var lines = new List<string>();
         var failed = 0;
