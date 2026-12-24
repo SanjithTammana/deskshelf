@@ -57,7 +57,7 @@ internal static class SystemTests
             using var remover = Installer.RemoveLater(gone.Id, program, "", "DeskShelf.test." + Guid.NewGuid().ToString("N"))!;
             await remover.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(60));
             check(extra ? !File.Exists(program) && File.Exists(kept) : !Directory.Exists(folder),
-                extra ? "uninstall leaves files that are not DeskShelf's" : "uninstall removes the folder once it is empty");
+                (extra ? "uninstall leaves files that are not DeskShelf's" : "uninstall removes the folder once it is empty") + $" (helper exit {remover.ExitCode})");
         }
     }
 
