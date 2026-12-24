@@ -13,6 +13,7 @@ internal static class SystemTests
         Directory.CreateDirectory(root);
         Files(check, root);
         await Removal(check, root);
+        Turns(check, root);
         Shortcuts(check, root, shortcuts);
         await Channel(check);
         await Launch(check, root);
@@ -21,6 +22,9 @@ internal static class SystemTests
         Match.Remember(board, Path.Combine(root, "remember"));
         check(board.Match.OldColors.Count == 3 && board.Match.OldAccent.Count == 7 && !board.Match.Applied,
             "how Windows looks is noted before anything is changed");
+        var noted = Match.Remember(board, Path.Combine(root, "remember"));
+        board.Match.TaskbarColor = false;
+        check(noted.TaskbarColor, "what gets changed is what was noted, not what is switched afterwards");
     }
 
     private static void Files(Action<bool, string> check, string root)
@@ -50,11 +54,28 @@ internal static class SystemTests
             var kept = Path.Combine(folder, "my notes.txt");
             if (extra) File.WriteAllText(kept, "mine");
             using var gone = Process.Start(new ProcessStartInfo("cmd.exe", "/c exit") { CreateNoWindow = true, UseShellExecute = false })!;
-            using var remover = Installer.RemoveLater(gone.Id, program, "")!;
+            using var remover = Installer.RemoveLater(gone.Id, program, "", "DeskShelf.test." + Guid.NewGuid().ToString("N"))!;
             await remover.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(60));
             check(extra ? !File.Exists(program) && File.Exists(kept) : !Directory.Exists(folder),
                 extra ? "uninstall leaves files that are not DeskShelf's" : "uninstall removes the folder once it is empty");
         }
+    }
+
+    // While an install or removal holds the lock, the helper must wait its turn.
+    private static void Turns(Action<bool, string> check, string root)
+    {
+        var program = Path.Combine(root, "locked", "DeskShelf.exe");
+        Directory.CreateDirectory(Path.GetDirectoryName(program)!);
+        File.WriteAllText(program, "program");
+        var name = "DeskShelf.test." + Guid.NewGuid().ToString("N");
+        using var held = new Mutex(true, name);
+        using var gone = Process.Start(new ProcessStartInfo("cmd.exe", "/c exit") { CreateNoWindow = true, UseShellExecute = false })!;
+        using var remover = Installer.RemoveLater(gone.Id, program, "", name)!;
+        Thread.Sleep(2000);
+        var waited = File.Exists(program);
+        held.ReleaseMutex();
+        var finished = remover.WaitForExit(60_000);
+        check(waited && finished && !File.Exists(program), "removal waits for any install in progress");
     }
 
     private static void Shortcuts(Action<bool, string> check, string root, List<string> shortcuts)

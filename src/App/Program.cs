@@ -81,8 +81,8 @@ internal static class Program
             Match.ShowDesktopIcons(window.Board.Match, true);
         };
         window.PinRequested = Pin;
-        window.MatchRequested = () => ApplyToWindows(window, Match.Apply);
-        window.RestoreRequested = () => ApplyToWindows(window, Match.Restore);
+        window.MatchRequested = () => ApplyToWindows(window);
+        window.RestoreRequested = () => ApplyToWindows(window, restore: true);
         if (board.Route(Board.Shortcuts())) window.Rebuild();
         Installer.Retarget();
         board.Save(Paths.State);
@@ -100,7 +100,7 @@ internal static class Program
             window.Board.Save(Paths.State);
         };
 
-        if (board.Match.Applied) ApplyToWindows(window, Match.Apply); // keep it that way after a restart or an update
+        if (board.Match.Applied) ApplyToWindows(window); // keep it that way after a restart or an update
         else if (!board.Match.Offered)
         {
             board.Match.Offered = true;
@@ -130,7 +130,7 @@ internal static class Program
             if (work.Width < 600 || work == new Rect(window.Left, window.Top, window.Width, window.Height)) return;
             window.Reflow(work);
             window.Board.Save(Paths.State);
-            if (window.Board.Match.Applied) ApplyToWindows(window, Match.Apply); // the wallpaper is drawn to size
+            if (window.Board.Match.Applied) ApplyToWindows(window); // the wallpaper is drawn to size
         };
         void Changed() => window.Dispatcher.BeginInvoke(() => { settle.Stop(); settle.Start(); });
         Microsoft.Win32.SystemEvents.DisplaySettingsChanged += (_, _) => Changed();
@@ -141,7 +141,7 @@ internal static class Program
     private static readonly object Matching = new();
 
     // Wallpaper, registry and taskbar work runs on its own thread, once, after the clicking stops.
-    private static void ApplyToWindows(BoardWindow window, Action<Board, string> change)
+    private static void ApplyToWindows(BoardWindow window, bool restore = false)
     {
         _pending?.Stop();
         _pending = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
@@ -149,15 +149,25 @@ internal static class Program
         {
             _pending!.Stop();
             if (window.Previewing) return; // Keep or Cancel asks again
-            if (change == Match.Apply)
-            {
-                // What is there now goes to disk before any of it is changed.
-                lock (Matching) Match.Remember(window.Board, Paths.Data);
-                window.Board.Save(Paths.State);
-            }
             var worker = new Thread(() =>
             {
-                lock (Matching) change(window.Board, Paths.Data);
+                lock (Matching)
+                {
+                    if (restore) Match.Restore(window.Board, Paths.Data);
+                    else
+                    {
+                        // What is there now goes to disk before any of it is changed, and only what was
+                        // noted is changed, whatever is switched on in the meantime. The window's thread
+                        // never waits for this lock, so asking it to save cannot deadlock.
+                        var choices = window.Dispatcher.Invoke(() =>
+                        {
+                            var noted = Match.Remember(window.Board, Paths.Data);
+                            window.Board.Save(Paths.State);
+                            return noted;
+                        });
+                        Match.Apply(window.Board, Paths.Data, choices);
+                    }
+                }
                 window.Dispatcher.BeginInvoke(() =>
                 {
                     window.Board.Save(Paths.State);
@@ -235,7 +245,7 @@ internal static class Program
         if (Directory.Exists(Match.TaskbarFolder))
         {
             var pinned = new FileSystemWatcher(Match.TaskbarFolder, "*.lnk") { EnableRaisingEvents = true };
-            pinned.Created += (_, _) => window.Dispatcher.BeginInvoke(() => { if (window.Board.Match.Applied) ApplyToWindows(window, Match.Apply); });
+            pinned.Created += (_, _) => window.Dispatcher.BeginInvoke(() => { if (window.Board.Match.Applied) ApplyToWindows(window); });
             Watchers.Add(pinned);
         }
 
@@ -288,13 +298,15 @@ internal static class Program
 
     private static void Listen(Application app, BoardWindow window) => Listen(request => window.Dispatcher.InvokeAsync(() => Handle(app, window, request)).Task);
 
-    internal static void Listen(Func<string, Task> handle) => _ = Task.Run(async () =>
+    internal static void Listen(Func<string, Task> handle) => Listen(Channel, handle);
+
+    private static void Listen(string channel, Func<string, Task> handle) => _ = Task.Run(async () =>
     {
         while (true)
         {
             try
             {
-                using var server = new NamedPipeServerStream(Channel, PipeDirection.In, 1, PipeTransmissionMode.Byte, PipeOptions.CurrentUserOnly | PipeOptions.Asynchronous);
+                using var server = new NamedPipeServerStream(channel, PipeDirection.In, 1, PipeTransmissionMode.Byte, PipeOptions.CurrentUserOnly | PipeOptions.Asynchronous);
                 await server.WaitForConnectionAsync();
                 var request = await ReadRequest(server);
                 if (request is not null) await handle(request);

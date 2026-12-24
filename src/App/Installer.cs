@@ -13,6 +13,7 @@ namespace DeskShelf;
 internal static class Installer
 {
     private const string Listed = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\DeskShelf";
+    private const string Setup = "DeskShelf.setup"; // held while installing or removing
 
     public static string Version => typeof(Installer).Assembly.GetName().Version?.ToString(3) ?? "0.0.0";
 
@@ -54,8 +55,13 @@ internal static class Installer
             {
                 if (!IsOneFile) { Warn("This is a development build. Make a single file first:\ndotnet publish -c Release -o dist"); return; }
                 if (!StopRunning(out var running)) { Warn("DeskShelf is still running and did not close. Close it and try again."); return; }
-                Replace(Environment.ProcessPath!, Paths.InstalledExe);
-                Migrate(running);
+                // Held over the swap, so a click on a pinned group cannot start the old program meanwhile.
+                using (var alone = new Mutex(true, Program.Single, out var first))
+                {
+                    if (!first) { Warn("DeskShelf started again while being updated. Try once more."); return; }
+                    Replace(Environment.ProcessPath!, Paths.InstalledExe);
+                    Migrate(running);
+                }
             }
             Directory.CreateDirectory(Pins.StartFolder);
             WriteLink(Path.Combine(Pins.StartFolder, "DeskShelf.lnk"), Paths.InstalledExe, "", null, Pins.HomeId);
@@ -76,7 +82,7 @@ internal static class Installer
     // Two installers at once would write the same file.
     private static Mutex? OneAtATime()
     {
-        var only = new Mutex(true, "DeskShelf.setup", out var first);
+        var only = new Mutex(true, Setup, out var first);
         if (first) return only;
         only.Dispose();
         Warn("DeskShelf is already being installed or removed.");
@@ -213,15 +219,19 @@ internal static class Installer
         foreach (var link in OurShortcuts().ToList()) File.Delete(link);
         Pins.SetStartup(false);
         if (Directory.Exists(Pins.StartFolder) && !Directory.EnumerateFileSystemEntries(Pins.StartFolder).Any()) Directory.Delete(Pins.StartFolder);
-        RemoveLater(Environment.ProcessId, Paths.InstalledExe, @"HKCU:\" + Listed)?.Dispose();
+        RemoveLater(Environment.ProcessId, Paths.InstalledExe, @"HKCU:\" + Listed, Setup)?.Dispose();
     }
 
     // A program cannot delete its own file while running, so PowerShell finishes once that process has
     // gone. Only the program is removed, and its folder only if nothing else is in it. The paths travel
-    // as environment variables, never as part of the command.
-    internal static Process? RemoveLater(int waitFor, string program, string registryKey)
+    // as environment variables, never as part of the command. It takes over the installer's lock, so a
+    // reinstall cannot begin until it has finished.
+    internal static Process? RemoveLater(int waitFor, string program, string registryKey, string lockName)
     {
         const string script =
+            "$lock = New-Object System.Threading.Mutex($false, $env:DS_LOCK); " +
+            "[System.Threading.EventWaitHandle]::OpenExisting($env:DS_READY).Set() | Out-Null; " +
+            "try { $lock.WaitOne(60000) | Out-Null } catch { }; " +
             "Wait-Process -Id $env:DS_WAIT -ErrorAction SilentlyContinue; " +
             "foreach ($f in $env:DS_PROGRAM, ($env:DS_PROGRAM + '.new')) { " +
             "for ($i = 0; $i -lt 40 -and (Test-Path -LiteralPath $f); $i++) { Remove-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue; Start-Sleep -Milliseconds 250 } }; " +
@@ -234,7 +244,13 @@ internal static class Installer
         start.Environment["DS_WAIT"] = waitFor.ToString();
         start.Environment["DS_PROGRAM"] = program;
         start.Environment["DS_KEY"] = registryKey;
+        start.Environment["DS_LOCK"] = lockName;
+        var ready = "DeskShelf.removing." + Guid.NewGuid().ToString("N");
+        start.Environment["DS_READY"] = ready;
         start.Environment.Remove("PSModulePath"); // another PowerShell's modules would get in the way
-        return Process.Start(start);
+        using var listening = new EventWaitHandle(false, EventResetMode.ManualReset, ready);
+        var helper = Process.Start(start);
+        listening.WaitOne(TimeSpan.FromSeconds(15)); // until it holds the lock too, ours must not be let go
+        return helper;
     }
 }

@@ -24,6 +24,12 @@ public sealed class MatchState
     public bool IconsHidden { get; set; }
 }
 
+/// <summary>Which of the matching switches are on, taken at one moment.</summary>
+internal sealed record Choices(bool Wallpaper, bool HideIcons, bool Colors, bool TaskbarIcons, bool TaskbarColor, bool Startup)
+{
+    public static Choices Of(MatchState m) => new(m.Wallpaper, m.HideIcons, m.Colors, m.TaskbarIcons, m.TaskbarColor, m.Startup);
+}
+
 /// <summary>
 /// Ordinary user settings only: wallpaper, desktop icon visibility, light or dark mode, the icons of
 /// taskbar shortcuts. Each is recorded first so "Restore" puts it back.
@@ -35,28 +41,32 @@ internal static class Match
 
     internal static string TaskbarFolder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), @"Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar");
 
+    private const string NoPicture = "(none)"; // the desktop was a plain colour
+
     /// <summary>Notes how Windows looks before anything is changed. Saved to disk ahead of <see cref="Apply"/>,
     /// so a crash in the middle still leaves the way back.</summary>
-    public static void Remember(Board board, string data)
+    public static Choices Remember(Board board, string data)
     {
         var m = board.Match;
         if (m.Wallpaper) Try("remember wallpaper", () => RememberWallpaper(m, data));
         if (m.Colors || m.TaskbarColor) Try("remember colors", () => RememberColors(m));
         if (m.TaskbarColor) Try("remember taskbar color", () => RememberAccent(m));
         if (m.HideIcons) Try("remember desktop icons", () => { if (IconsShown()) m.IconsHidden = true; });
+        return Choices.Of(m);
     }
 
-    public static void Apply(Board board, string data)
+    public static void Apply(Board board, string data, Choices? choices = null)
     {
         var m = board.Match;
-        Try("wallpaper", () => { if (m.Wallpaper) SetWallpaper(board, data); else RestoreWallpaper(m); });
-        Try("desktop icons", () => ShowDesktopIcons(m, !m.HideIcons));
-        Try("colors", () => { if (m.Colors) SetColors(m, board.Theme.IsLight); else RestoreColors(m); });
-        Try("taskbar", () => { if (m.TaskbarIcons) ThemeTaskbar(board, data); else RestoreTaskbar(data); });
-        Try("taskbar color", () => { if (m.TaskbarColor) ColorTaskbar(m, board.Theme); else RestoreAccent(m); });
+        var on = choices ?? Choices.Of(m);
+        Try("wallpaper", () => { if (on.Wallpaper) SetWallpaper(board, data); else RestoreWallpaper(m); });
+        Try("desktop icons", () => ShowDesktopIcons(m, !on.HideIcons));
+        Try("colors", () => { if (on.Colors) SetColors(m, board.Theme.IsLight, on.TaskbarColor); else RestoreColors(m); });
+        Try("taskbar", () => { if (on.TaskbarIcons) ThemeTaskbar(board, data); else RestoreTaskbar(data); });
+        Try("taskbar color", () => { if (on.TaskbarColor) ColorTaskbar(m, board.Theme); else RestoreAccent(m); });
         Try("start menu", Pins.AddHome);
-        Try("own pins", () => { if (m.TaskbarIcons) ThemeOwnPins(board, data, Pins.StartFolder); });
-        Try("startup", () => Pins.SetStartup(m.Startup));
+        Try("own pins", () => { if (on.TaskbarIcons) ThemeOwnPins(board, data, Pins.StartFolder); });
+        Try("startup", () => Pins.SetStartup(on.Startup));
         m.Applied = true;
     }
 
@@ -83,7 +93,9 @@ internal static class Match
     {
         var current = DeskShelf.Wallpaper.Current();
         var ours = current.StartsWith(Path.Combine(data, "wallpapers"), StringComparison.OrdinalIgnoreCase);
-        if (m.OldWallpaper.Length > 0 || !File.Exists(current) || ours) return;
+        if (m.OldWallpaper.Length > 0 || ours) return;
+        if (current.Length == 0) { m.OldWallpaper = NoPicture; return; }
+        if (!File.Exists(current)) return;
         // A copy, because Windows may overwrite the file it was showing.
         Directory.CreateDirectory(data);
         var copy = Path.Combine(data, "old-wallpaper" + (Path.GetExtension(current) is { Length: > 0 } e ? e : ".jpg"));
@@ -108,7 +120,8 @@ internal static class Match
     private static void RestoreWallpaper(MatchState m)
     {
         // If Windows refuses, the record stays so it can be tried again.
-        if (m.OldWallpaper.Length > 0 && File.Exists(m.OldWallpaper) && !DeskShelf.Wallpaper.Set(m.OldWallpaper))
+        var picture = m.OldWallpaper == NoPicture ? "" : File.Exists(m.OldWallpaper) ? m.OldWallpaper : null;
+        if (m.OldWallpaper.Length > 0 && picture is not null && !DeskShelf.Wallpaper.Set(picture))
         {
             Log.Write("match: Windows would not take the old wallpaper back");
             return;
@@ -146,15 +159,18 @@ internal static class Match
         var shown = IconsShown();
         if (show)
         {
-            if (!shown && m.IconsHidden) SendMessage(view, 0x111, 0x7402, IntPtr.Zero);
+            if (!shown && m.IconsHidden) ToggleIcons(view);
             m.IconsHidden = false;
         }
         else if (shown)
         {
-            SendMessage(view, 0x111, 0x7402, IntPtr.Zero);
+            ToggleIcons(view);
             m.IconsHidden = true;
         }
     }
+
+    // With a time limit: a hung Explorer must not take DeskShelf with it.
+    private static void ToggleIcons(IntPtr view) => SendMessageTimeout(view, 0x111 /* command */, 0x7402, IntPtr.Zero, 2 /* give up if hung */, 3000, out _);
 
     // ---- light or dark ----
 
@@ -165,12 +181,12 @@ internal static class Match
             m.OldColors.TryAdd(name, key?.GetValue(name) is int v ? v : 1);
     }
 
-    private static void SetColors(MatchState m, bool light)
+    private static void SetColors(MatchState m, bool light, bool colouredTaskbar)
     {
         RememberColors(m);
         using var key = Registry.CurrentUser.CreateSubKey(Personalize);
         key.SetValue("AppsUseLightTheme", light ? 1 : 0);
-        key.SetValue("SystemUsesLightTheme", light && !m.TaskbarColor ? 1 : 0);
+        key.SetValue("SystemUsesLightTheme", light && !colouredTaskbar ? 1 : 0);
         key.SetValue("EnableTransparency", 1);
         Announce();
     }
@@ -312,7 +328,8 @@ internal static class Match
         }
     }
 
-    private static bool IsThemed(string icon) => Path.GetFileName(Path.GetDirectoryName(icon.Split(',')[0])) == "taskbar-icons";
+    // A shortcut's icon file, without its index: commas are ordinary characters in a path.
+    private static bool IsThemed(string icon) => Path.GetFileName(Path.GetDirectoryName(icon)) == "taskbar-icons";
 
     // Only the icon is ours, so only the icon goes back: an app's update may have changed the rest since.
     internal static void RestoreTaskbar(string data)
@@ -339,7 +356,7 @@ internal static class Match
         Marshal.FreeHGlobal(text);
     }
 
-    [DllImport("user32.dll")] private static extern IntPtr SendMessage(IntPtr window, int message, IntPtr w, IntPtr l);
+    [DllImport("user32.dll", EntryPoint = "SendMessageTimeoutW")] private static extern IntPtr SendMessageTimeout(IntPtr window, int message, IntPtr w, IntPtr l, int flags, int timeout, out IntPtr result);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr SendMessageTimeout(IntPtr window, int message, IntPtr w, string l, int flags, int timeout, out IntPtr result);
     [DllImport("shell32.dll")] private static extern void SHChangeNotify(int e, int flags, IntPtr item1, IntPtr item2);
 }

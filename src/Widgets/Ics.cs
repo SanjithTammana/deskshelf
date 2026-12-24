@@ -246,8 +246,9 @@ internal static class Ics
 
         var days = new List<(int Nth, DayOfWeek Day)>();
         foreach (var d in Get("BYDAY").Split(',', StringSplitOptions.RemoveEmptyEntries))
-            if (d.Length >= 2 && Weekday(d[^2..]) is { } weekday)
-                days.Add((int.TryParse(d[..^2], out var nth) ? nth : 0, weekday));
+            if (d.Length >= 2 && Weekday(d[^2..]) is { } weekday && (int.TryParse(d[..^2], out var nth) ? nth : 0) is >= -53 and <= 53
+                && !days.Contains((nth, weekday)))
+                days.Add((nth, weekday));
         var dates = Numbers(Get("BYMONTHDAY"));
         var months = Numbers(Get("BYMONTH"));
         var positions = Numbers(Get("BYSETPOS"));
@@ -266,10 +267,12 @@ internal static class Ics
                 _ => (from.Year - first.Year) / every
             } - 1);
 
+        // A rule that names many days costs more to work out, and is charged for it.
+        var cost = (1 + days.Count + dates.Count + positions.Count) * (frequency == "YEARLY" ? Math.Max(1, months.Count) : 1);
         var seen = 0;
         for (var k = skip; k < skip + MostPeriods && work.Left > 0; k++)
         {
-            work.Left--;
+            work.Left -= cost;
             DateTime period;
             var candidates = new List<DateTime>();
             switch (frequency)
@@ -344,7 +347,7 @@ internal static class Ics
         n > 0 ? date.Day == n : date.Day == DateTime.DaysInMonth(date.Year, date.Month) + n + 1;
 
     private static List<int> Numbers(string list) =>
-        list.Split(',', StringSplitOptions.RemoveEmptyEntries).Select(x => int.TryParse(x, out var n) ? n : 0).Where(n => n is not 0 and >= -366 and <= 366).ToList();
+        list.Split(',', StringSplitOptions.RemoveEmptyEntries).Select(x => int.TryParse(x, out var n) ? n : 0).Where(n => n is not 0 and >= -366 and <= 366).Distinct().ToList();
 
     private static DayOfWeek? Weekday(string code) => code switch
     {

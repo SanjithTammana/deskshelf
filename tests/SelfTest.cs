@@ -29,6 +29,7 @@ internal static class SelfTest
             {
                 var board = Board.Seed(Array.Empty<string>());
                 var window = new BoardWindow(board, Path.Combine(output, "board.json")) { Simulating = true };
+                window.Reflow(new Rect(0, 0, 1024, 728)); // fits the smallest screen the test runs on
                 board.Tiles.Clear();
                 foreach (var t in Board.Seed(shortcuts).Tiles) board.Put(t, t.X, t.Y);
                 foreach (var s in shortcuts) board.Seen.Add(s);
@@ -122,6 +123,10 @@ internal static class SelfTest
                 window.Release(far);
                 Check(group.Apps.Count == count - 1 && board.Tiles.Any(t => t.Apps.SequenceEqual(new[] { pulled })), "dragging an app out gives it its own tile");
 
+                // give it somewhere with room to grow, however the small screen arranged the rest
+                (group.W, group.H) = (1, 1);
+                (group.X, group.Y) = Enumerable.Range(0, board.Columns).SelectMany(x => Enumerable.Range(0, board.Rows).Select(y => (x, y))).First(p => board.Free(group, p.x, p.y, 2, 2));
+                window.Rebuild();
                 var corner = BoardWindow.Centre(group) - new Vector(group.W * 52 - 16, group.H * 52 - 16);
                 window.Press(group, corner, null, grip: true);
                 var bigger = new Point(corner.X + 180, corner.Y + 180);
@@ -291,7 +296,7 @@ internal static class SelfTest
                 if (window.Board.Nearest(edgeTile, window.Board.Columns - 1, window.Board.Rows - 1) is var (ex, ey)) (edgeTile.X, edgeTile.Y) = (ex, ey);
                 var (farX, farY) = (edgeTile.X, edgeTile.Y);
                 var work = new Rect(window.Left, window.Top, window.Width, window.Height);
-                window.Reflow(new Rect(0, 0, 1100, 760));
+                window.Reflow(new Rect(0, 0, 800, 600));
                 Check(farX >= window.Board.Columns && edgeTile.Home is not null && window.Board.Tiles.All(x => x.X + x.W <= window.Board.Columns && x.Y + x.H <= window.Board.Rows), "on a smaller screen every tile moves into view");
                 window.Reflow(work);
                 Check((edgeTile.X, edgeTile.Y) == (farX, farY) && edgeTile.Home is null, "tiles return to their places on the usual screen");

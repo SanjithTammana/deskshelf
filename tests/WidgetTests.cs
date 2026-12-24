@@ -69,6 +69,11 @@ internal static class WidgetTests
         var capped = Read(heavy, "2026-12-01", "2027-01-01");
         check(capped.Count <= 2000 && clock.ElapsedMilliseconds < 5000, $"a calendar built to be slow is cut off ({clock.ElapsedMilliseconds} ms)");
 
+        var greedy = Calendar(Enumerable.Range(0, 200).Select(i => $"UID:g{i}\nSUMMARY:G\nDTSTART:19000101T090000\nRRULE:FREQ=YEARLY;COUNT=100000;BYDAY={string.Join(",", Enumerable.Repeat("MO,TU,WE", 700))}").ToArray());
+        clock.Restart();
+        var bounded = Read(greedy, "2026-12-01", "2027-01-01");
+        check(bounded.Count <= 2000 && clock.ElapsedMilliseconds < 8000, $"a rule that repeats its own days is cut off too ({clock.ElapsedMilliseconds} ms)");
+
         var junk = new[] { "", "not a calendar", "BEGIN:VEVENT", "BEGIN:VEVENT\nDTSTART:soon\nEND:VEVENT",
             Calendar("UID:x\nSUMMARY:X\nDTSTART:99991231T235959Z"), Calendar("UID:y\nDTSTART:20261224T090000\nRRULE:FREQ=NEVER"),
             Calendar("UID:z\nDTSTART:20261224T090000\nRRULE:FREQ=YEARLY;INTERVAL=999999999;BYMONTH=13;BYDAY=XX\nDURATION:P999999999999W") };
