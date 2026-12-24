@@ -214,14 +214,14 @@ internal static class SelfTest
                 window.SetTheme(Theme.Presets()[3]);
                 window.Change(t => t with { Ink = "#2F6B5E" });
                 board.Save(saved);
-                Check(window.Previewing && Board.Load(saved).Theme.Name == "Nothing" && Board.Load(saved).MyThemes.Count == 1 && board.Theme.Ink == "#2F6B5E", "a preview shows on the board but is not saved");
+                Check(window.Previewing && Board.Load(saved)!.Theme.Name == "Nothing" && Board.Load(saved)!.MyThemes.Count == 1 && board.Theme.Ink == "#2F6B5E", "a preview shows on the board but is not saved");
                 window.CloseOverlay();
                 Check(!window.Previewing && board.Theme.Name == "Nothing" && board.MyThemes.Count == 1 && Look.InkColor == Theme.Parse(board.Theme.Ink), "Cancel puts the old theme back");
                 window.ShowThemes();
                 window.SetTheme(Theme.Presets()[1]);
                 window.Keep();
                 board.Save(saved);
-                Check(!window.Previewing && Board.Load(saved).Theme.Name == "Graphite", "Keep makes it stick");
+                Check(!window.Previewing && Board.Load(saved)!.Theme.Name == "Graphite", "Keep makes it stick");
                 window.SetTheme(Theme.Presets()[0]);
                 Check(window.Surface.Children.Count > 0 && !window.Editing, "outside editing");
 
