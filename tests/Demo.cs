@@ -32,6 +32,10 @@ internal static class Demo
         var installed = Apps.Installed();
         string? Find(string name) => installed.Where(a => a.Name.Equals(name, StringComparison.OrdinalIgnoreCase)).Select(a => Board.StorePrefix + a.Id).FirstOrDefault();
 
+        // Search in the pictures lists only these, not whatever else this computer has.
+        var generic = new[] { "Notepad", "Calculator", "Paint", "Snipping Tool", "Terminal", "Task Manager", "Settings", "Registry Editor", "Character Map", "Event Viewer", "Microsoft Edge", "File Explorer", "Photos", "Camera", "Clock" };
+        Apps.Latest = installed.Where(x => generic.Contains(x.Name, StringComparer.OrdinalIgnoreCase)).ToList();
+
         var board = new Board();
         Board.Labels = board.Names;
         List<string> Named(params string[] names)

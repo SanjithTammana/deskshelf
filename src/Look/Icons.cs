@@ -259,12 +259,13 @@ internal static class Icons
             if (Spread(p) > 90) coloured++;
         }
 
-        // A plate is a round or square tile. Documents and folders are wider or taller than that,
-        // and their outline is what identifies them.
+        // A plate is a round or square tile. Documents and folders are wider or taller than that, and
+        // gears and the like have notches; for all of those the outline is what identifies them.
         double width = maxX - minX + 1, height = maxY - minY + 1;
         var plateLum = 0.2126 * br + 0.7152 * bg + 0.0722 * bb;
         var plate = opaque / (width * height) > 0.6 && width / height is > 0.9 and < 1.1 &&
-                    ring.Count > 0 && ring.Count(q => Far(q) < 90) > ring.Count * 0.75 && plateLum > 60; // black plates: the shape path drops dark pixels
+                    ring.Count > 0 && ring.Count(q => Far(q) < 90) > ring.Count * 0.75 && plateLum > 60 // black plates: the shape path drops dark pixels
+                    && opaque > OutlineArea(src, size) * 0.94;
         // A light symbol inside a coloured shape is cut out of it, so it stays readable.
         var cutWhite = dark < opaque * 0.05 && coloured > opaque * 0.4 && white > opaque * 0.02 && white < opaque * 0.35;
 
@@ -304,6 +305,41 @@ internal static class Icons
             result[p * 4 + 3] = (byte)Math.Round(mask[p] * 255);
         }
         return result;
+    }
+
+    // The area a rubber band stretched around the drawing would enclose.
+    private static double OutlineArea(byte[] src, int size)
+    {
+        var points = new List<(int X, int Y)>();
+        for (var y = 0; y < size; y++)
+        {
+            int left = -1, right = -1;
+            for (var x = 0; x < size; x++)
+                if (src[(y * size + x) * 4 + 3] >= 128) { if (left < 0) left = x; right = x; }
+            if (left < 0) continue;
+            points.Add((left, y)); points.Add((left, y + 1)); points.Add((right + 1, y)); points.Add((right + 1, y + 1));
+        }
+        if (points.Count < 3) return 0;
+        points.Sort();
+        static long Turn((int X, int Y) o, (int X, int Y) a, (int X, int Y) b) => (long)(a.X - o.X) * (b.Y - o.Y) - (long)(a.Y - o.Y) * (b.X - o.X);
+        var hull = new List<(int X, int Y)>();
+        foreach (var pass in new[] { points, Enumerable.Reverse(points).ToList() })
+        {
+            var start = hull.Count;
+            foreach (var p in pass)
+            {
+                while (hull.Count >= start + 2 && Turn(hull[^2], hull[^1], p) <= 0) hull.RemoveAt(hull.Count - 1);
+                hull.Add(p);
+            }
+            hull.RemoveAt(hull.Count - 1);
+        }
+        long twice = 0;
+        for (var i = 0; i < hull.Count; i++)
+        {
+            var (a, b) = (hull[i], hull[(i + 1) % hull.Count]);
+            twice += (long)a.X * b.Y - (long)b.X * a.Y;
+        }
+        return Math.Abs(twice) / 2.0;
     }
 
     // 1 where two clearly different colours meet, so neighbouring shapes stay readable.

@@ -548,6 +548,28 @@ internal static class SelfTest
                 Check(typed.Count == 1 && typed[0].Typed == "n", "typing on the desktop opens search with that letter");
                 foreach (var s in typed) s.Dismiss();
 
+                // recolouring: a notched outline is the symbol; a smooth tile behind a symbol is background
+                static byte[] Draw(Func<double, double> edge)
+                {
+                    var pixels = new byte[128 * 128 * 4];
+                    for (var y = 0; y < 128; y++)
+                    for (var x = 0; x < 128; x++)
+                    {
+                        var (dx, dy) = (x - 63.5, y - 63.5);
+                        var r = Math.Sqrt(dx * dx + dy * dy);
+                        if (r > edge(Math.Atan2(dy, dx))) continue;
+                        var white = r is > 20 and < 28;
+                        var p = (y * 128 + x) * 4;
+                        (pixels[p], pixels[p + 1], pixels[p + 2], pixels[p + 3]) = (white ? (byte)255 : (byte)140, white ? (byte)255 : (byte)128, white ? (byte)255 : (byte)120, (byte)255);
+                    }
+                    return pixels;
+                }
+                static int Alpha(byte[] pixels, int x, int y) => pixels[(y * 128 + x) * 4 + 3];
+                var gear = Icons.Mono(Draw(a => Math.Cos(8 * a) > 0 ? 60 : 46), 128, System.Windows.Media.Colors.White);
+                var plate = Icons.Mono(Draw(_ => 60), 128, System.Windows.Media.Colors.White);
+                Check(Alpha(gear, 64 + 50, 64) > 200, "a gear keeps its shape when recoloured");
+                Check(Alpha(plate, 64 + 45, 64) < 40 && Alpha(plate, 64 + 24, 64) > 200, "a symbol on a round plate still loses the plate");
+
                 var group2 = PinTarget.App(shortcuts.First(x => x.Contains("PyCharm")));
                 var single2 = Pins.Make(group2, true, Path.Combine(output, "pins"), Path.Combine(output, "pins"));
                 var read = Native.ReadLink(single2);
