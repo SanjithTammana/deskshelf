@@ -87,7 +87,7 @@ internal static class Demo
         Picture(window.Surface, Path.Combine(output, "group.png"));
         window.Collapse();
 
-        foreach (var (theme, file) in new[] { ("White & gold", "light.png"), ("Forest", "forest.png") })
+        foreach (var (theme, file) in new[] { ("Ivory & Gold", "light.png"), ("Moss", "moss.png") })
         {
             var preset = Theme.Presets().FirstOrDefault(t => t.Name == theme) ?? Theme.Presets()[^1];
             window.SetTheme(preset);
@@ -106,7 +106,6 @@ internal static class Demo
         await Task.Delay(1500);
         Picture((FrameworkElement)search.Content, Path.Combine(output, "search.png"));
         search.Dismiss();
-        File.WriteAllText(Path.Combine(output, "themes.txt"), string.Join(", ", Theme.Presets().Select(t => t.Name)) + Environment.NewLine + work.Apps.Count + " " + tools.Apps.Count);
     }
 
     private static void Picture(FrameworkElement element, string file)
