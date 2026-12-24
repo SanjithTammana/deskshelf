@@ -14,7 +14,7 @@ public sealed class Tile
     public int W { get; set; } = 1;
     public int H { get; set; } = 1;
     public int Page { get; set; }
-    public int[]? Home { get; set; } // x, y and page on the usual screen, while a smaller one has moved it
+    public int[]? Home { get; set; } // x, y, page, width and height on the usual screen, while a smaller one has moved it
     public Dictionary<string, string> Options { get; set; } = new();
 }
 
@@ -74,16 +74,25 @@ public sealed class Board
         return best;
     }
 
-    /// <summary>Places a tile on its page, or on the next one with room, so tiles never stack.</summary>
+    /// <summary>Moves a tile to the nearest free spot on its page, else on a later page, else an earlier
+    /// one. A tile larger than the screen is shrunk to it. False only when every page is full.</summary>
+    public bool Settle(Tile tile, double fx, double fy)
+    {
+        (tile.W, tile.H) = (Math.Min(tile.W, Math.Max(1, Columns)), Math.Min(tile.H, Math.Max(1, Rows)));
+        var first = Math.Clamp(tile.Page, 0, MostPages - 1);
+        for (var n = 0; n < MostPages; n++)
+        {
+            tile.Page = (first + n) % MostPages;
+            if (Nearest(tile, fx, fy) is var (x, y)) { (tile.X, tile.Y) = (x, y); return true; }
+        }
+        tile.Page = first;
+        return false;
+    }
+
+    /// <summary>Adds a tile where there is room, so tiles never stack.</summary>
     public Tile Put(Tile tile, double fx, double fy)
     {
-        var at = Nearest(tile, fx, fy);
-        for (var page = tile.Page; at is null && page < tile.Page + MostPages; page++)
-        {
-            tile.Page = page;
-            at = Nearest(tile, fx, fy);
-        }
-        (tile.X, tile.Y) = at ?? (0, 0);
+        if (!Settle(tile, fx, fy)) (tile.X, tile.Y) = (0, 0);
         Tiles.Add(tile);
         return tile;
     }

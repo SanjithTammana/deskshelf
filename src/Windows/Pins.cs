@@ -15,12 +15,25 @@ public sealed record PinTarget(string Key, string Name, List<string> Apps, strin
     public static PinTarget Group(Tile t) => new(t.Id,
         t.Name.Length == 0 ? "Apps group" : t.Name.EndsWith("group", StringComparison.OrdinalIgnoreCase) ? t.Name : t.Name + " group",
         t.Apps, $"--group {t.Id}");
-    public static PinTarget App(string path) => new("a" + Match.Hash(path.ToLowerInvariant()), Board.Stem(path) + " (DeskShelf)", new List<string> { path }, $"--open \"{path}\"");
+    public static PinTarget App(string path) => new("a" + Match.Hash(path.ToLowerInvariant()),
+        (Board.Stem(path) is { Length: > 0 } stem ? stem : path) + " (DeskShelf)", new List<string> { path }, "--open " + Pins.Quote(path));
 }
 
 internal static class Pins
 {
     private static string Exe => Environment.ProcessPath!;
+
+    // The identities our shortcuts carry; by them DeskShelf knows which ones it made.
+    public const string HomeId = "DeskShelf.Home", GroupIdPrefix = "DeskShelf.Group.";
+
+    // Quoted the way Windows splits a command line: backslashes before the closing quote are doubled.
+    internal static string Quote(string path) => "\"" + path + new string('\\', path.Length - path.TrimEnd('\\').Length) + "\"";
+
+    internal static string Unquote(string argument)
+    {
+        var inner = argument.Trim('"');
+        return inner[..^((inner.Length - inner.TrimEnd('\\').Length) / 2)];
+    }
 
     // Windows only treats a shortcut as a pinnable app once it is in the Start menu.
     public static string StartFolder =>
@@ -32,10 +45,10 @@ internal static class Pins
         if (!Installer.IsThisTheCopyToKeep) return;
         Directory.CreateDirectory(StartFolder);
         // A copy that was never installed must not ask to be, each time it is opened from Start.
-        WriteLink(Path.Combine(StartFolder, "DeskShelf.lnk"), Exe, Installer.IsInstalledCopy ? "" : "--portable", null, "DeskShelf.Home");
+        WriteLink(Path.Combine(StartFolder, "DeskShelf.lnk"), Exe, Installer.IsInstalledCopy ? "" : "--portable", null, HomeId);
     }
 
-    public static string AumId(string key) => "DeskShelf.Group." + key;
+    public static string AumId(string key) => GroupIdPrefix + key;
 
     public static string Make(PinTarget pin, bool mono, string folder, string linkFolder)
     {
@@ -103,8 +116,10 @@ internal static class Pins
     public static void SetStartup(bool on)
     {
         if (!on) File.Delete(StartupLink);
-        else if (Installer.IsThisTheCopyToKeep) WriteLink(StartupLink, Exe, "--startup", null, "DeskShelf.Home");
+        else if (Installer.IsThisTheCopyToKeep) WriteStartup(Exe);
     }
+
+    public static void WriteStartup(string program) => WriteLink(StartupLink, program, "--startup", null, HomeId);
 
     /// <summary>The program this account starts with, wherever an earlier version was run from.</summary>
     public static string? StartupTarget() => File.Exists(StartupLink) ? ReadLink(StartupLink).Target : null;

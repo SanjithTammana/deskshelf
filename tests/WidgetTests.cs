@@ -58,6 +58,17 @@ internal static class WidgetTests
         var folded = Read(Calendar("UID:f\nSUMMARY:Study group\\, room\n  4\\; bring notes\nLOCATION:GDC\\n2.216\nDTSTART:20261224T090000\nBEGIN:VALARM\nSUMMARY:Alarm\nTRIGGER:-PT10M\nEND:VALARM"), "2026-12-24", "2026-12-25");
         check(folded is [{ Title: "Study group, room 4; bring notes", Where: "GDC 2.216" }], "folded lines and escapes are read, and a reminder inside the event is ignored");
 
+        var early = Read(Calendar("UID:e\nSUMMARY:Extra\nRDATE:20261228T180000Z\nDTSTART:20261224T180000Z"), "2026-12-24", "2026-12-30");
+        check(Days(early) == "12-24 12-28" && early.All(e => e.Start.Hour == 12), "extra dates written before the start are read the same way");
+        check(Read(Rule("20260105", "FREQ=YEARLY;BYDAY=MO"), "2026-01-01", "2027-01-01").Count == 52, "a yearly rule naming only a weekday covers the whole year");
+        var skipped = Read(Calendar("UID:s\nSUMMARY:S\nDTSTART;TZID=America/Chicago:20260307T023000\nRRULE:FREQ=DAILY;COUNT=3"), "2026-03-01", "2026-04-01");
+        check(Days(skipped) == "03-07 03-09 03-10", "a repeat that lands in the skipped hour does not use up a turn");
+        check(Days(Read(Rule("20260105", "FREQ=YEARLY;BYWEEKNO=20"), "2026-01-01", "2030-01-01")) == "01-05", "a rule we do not work out shows its first date, not invented ones");
+        var heavy = Calendar(Enumerable.Range(0, 4000).Select(i => $"UID:h{i}\nSUMMARY:H\nDTSTART:19000101T090000\nRRULE:FREQ=DAILY;COUNT=100000").ToArray());
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        var capped = Read(heavy, "2026-12-01", "2027-01-01");
+        check(capped.Count <= 2000 && clock.ElapsedMilliseconds < 5000, $"a calendar built to be slow is cut off ({clock.ElapsedMilliseconds} ms)");
+
         var junk = new[] { "", "not a calendar", "BEGIN:VEVENT", "BEGIN:VEVENT\nDTSTART:soon\nEND:VEVENT",
             Calendar("UID:x\nSUMMARY:X\nDTSTART:99991231T235959Z"), Calendar("UID:y\nDTSTART:20261224T090000\nRRULE:FREQ=NEVER"),
             Calendar("UID:z\nDTSTART:20261224T090000\nRRULE:FREQ=YEARLY;INTERVAL=999999999;BYMONTH=13;BYDAY=XX\nDURATION:P999999999999W") };

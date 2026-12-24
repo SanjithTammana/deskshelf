@@ -39,7 +39,12 @@ internal static class Feed
     public static async Task<(string? Text, bool Failed)> Read(Uri address, TimeSpan fresh)
     {
         var key = address.AbsoluteUri;
-        if (!Kept.TryGetValue(key, out var entry)) Kept[key] = entry = new Entry();
+        if (!Kept.TryGetValue(key, out var entry))
+        {
+            // A few searches and links are worth keeping; a long list of them is not.
+            if (Kept.Count >= 24) Kept.Remove(Kept.MinBy(p => p.Value.At).Key);
+            Kept[key] = entry = new Entry();
+        }
         var wait = entry.Failed ? TimeSpan.FromMinutes(1) : fresh; // try again soon after a failure
         try
         {

@@ -112,14 +112,16 @@ internal sealed partial class BoardWindow : Window
         Board.Rows = (int)((work.Height - Pad * 2 - BarSpace + Look.Gap) / P);
         (_padX, _padY) = (Math.Round((work.Width - (Board.Columns * P - Look.Gap)) / 2), Math.Round((work.Height - (Board.Rows * P - Look.Gap)) / 2));
         foreach (var t in Board.Tiles.Where(t => t.Home is { Length: >= 2 }))
-            (t.X, t.Y, t.Page, t.Home) = (t.Home![0], t.Home[1], t.Home.Length > 2 ? t.Home[2] : t.Page, null);
+        {
+            var was = t.Home!;
+            (t.X, t.Y, t.Home) = (was[0], was[1], null);
+            if (was.Length > 2) t.Page = Math.Clamp(was[2], 0, Board.MostPages - 1);
+            if (was.Length > 4) (t.W, t.H) = (Math.Clamp(was[3], 1, 6), Math.Clamp(was[4], 1, 5));
+        }
         foreach (var t in Board.Tiles.Where(t => !Board.Free(t, t.X, t.Y, t.W, t.H)).ToList())
         {
-            var home = new[] { t.X, t.Y, t.Page };
-            var spot = Board.Nearest(t, t.X, t.Y);
-            while (spot is null && t.Page < home[2] + Board.MostPages) { t.Page++; spot = Board.Nearest(t, t.X, t.Y); }
-            if (spot is var (x, y)) (t.Home, t.X, t.Y) = (home, x, y);
-            else t.Page = home[2];
+            var home = new[] { t.X, t.Y, t.Page, t.W, t.H };
+            if (Board.Settle(t, t.X, t.Y)) t.Home = home;
         }
         Rebuild();
     }
@@ -147,6 +149,12 @@ internal sealed partial class BoardWindow : Window
     public void Rebuild()
     {
         Collapse();
+        // Redrawn under a drag (the page turned, the screen changed, an app came or went): what was
+        // aimed at is gone, and so may be what is held.
+        _target = null;
+        _carried = null;
+        if (_tile is not null && (!Board.Tiles.Contains(_tile) || (!_pulling && _tile.Page != Board.Page))) Abandon();
+        foreach (var gone in _widgets.Keys.Where(t => !Board.Tiles.Contains(t)).ToList()) _widgets.Remove(gone);
         _canvas.Children.Clear();
         _views.Clear();
         Look.Scene(Board);
@@ -160,6 +168,16 @@ internal sealed partial class BoardWindow : Window
         if (Editing && Board.Held is null) AddToolbar();
         ShowOverlay();
         if (_note is not null) _canvas.Children.Add(_note);
+    }
+
+    // Lets go of a drag without moving anything.
+    private void Abandon()
+    {
+        _tile = null;
+        _turn.Stop();
+        _hold.Stop();
+        _ghost.Visibility = Visibility.Hidden;
+        if (IsMouseCaptured) ReleaseMouseCapture();
     }
 
     private void Changed()
@@ -536,7 +554,7 @@ internal sealed partial class BoardWindow : Window
     private bool Resize(Tile t, int w, int h)
     {
         if (!Board.Free(t, t.X, t.Y, w, h)) return false;
-        (t.W, t.H) = (w, h);
+        (t.W, t.H, t.Home) = (w, h, null);
         Fill(t);
         Place(t, false);
         return true;

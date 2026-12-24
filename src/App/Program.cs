@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.IO.Pipes;
+using System.Text;
 using System.Windows;
 using System.Windows.Threading;
 using static DeskShelf.Native;
@@ -8,7 +9,8 @@ namespace DeskShelf;
 
 internal static class Program
 {
-    private const string Channel = "DeskShelf"; // the pipe a second launch speaks through
+    internal const string Single = "DeskShelf.single"; // held while DeskShelf runs
+    internal static string Channel = "DeskShelf"; // the pipe a second launch speaks through
     private static readonly List<FileSystemWatcher> Watchers = new();
 
     [STAThread]
@@ -41,6 +43,13 @@ internal static class Program
             case ["--quit"]:
                 Send("quit");
                 return;
+            case ["--check", var report]:
+                Check(report);
+                return;
+            // Anything else it does not understand must not start the desktop by accident.
+            case not ([] or ["--startup"] or ["--portable"] or ["--group", _]):
+                Environment.ExitCode = 2;
+                return;
         }
 
         // Opened by hand from somewhere else (a download, say): offer to install or update.
@@ -48,7 +57,7 @@ internal static class Program
 
         // "--group <id>" is what a pinned group runs. A plain second launch opens edit mode.
         var group = args is ["--group", var tile] ? tile : null;
-        using var single = new Mutex(true, "DeskShelf.single", out var first);
+        using var single = new Mutex(true, Single, out var first);
         if (!first)
         {
             if (!args.Contains("--startup")) Send(group ?? "edit");
@@ -59,7 +68,7 @@ internal static class Program
 
     private static void Start(Application app, string? group)
     {
-        Installer.Migrate(Pins.StartupTarget());
+        Installer.Migrate();
         var board = Board.Load(Paths.State) ?? Board.Seed(Board.Shortcuts());
         Board.Labels = board.Names;
         Look.Apply(board.Theme);
@@ -140,6 +149,12 @@ internal static class Program
         {
             _pending!.Stop();
             if (window.Previewing) return; // Keep or Cancel asks again
+            if (change == Match.Apply)
+            {
+                // What is there now goes to disk before any of it is changed.
+                lock (Matching) Match.Remember(window.Board, Paths.Data);
+                window.Board.Save(Paths.State);
+            }
             var worker = new Thread(() =>
             {
                 lock (Matching) change(window.Board, Paths.Data);
@@ -164,6 +179,14 @@ internal static class Program
         start.ArgumentList.Add(Path.GetFileNameWithoutExtension(link));
         using var helper = Process.Start(start);
         if (helper is not null) AllowSetForegroundWindow(helper.Id); // Windows only prompts for the app in front
+    }
+
+    // Run on each file before it is released: it starts, reads an icon and draws.
+    private static void Check(string report)
+    {
+        Look.Apply(new Theme());
+        Pins.WriteIcon(report + ".ico", new List<string> { Environment.ProcessPath! }, true);
+        File.WriteAllText(report, "ok " + Installer.Version);
     }
 
     private static void Open(string path)
@@ -263,17 +286,18 @@ internal static class Program
         }
     }
 
-    private static void Listen(Application app, BoardWindow window) => _ = Task.Run(async () =>
+    private static void Listen(Application app, BoardWindow window) => Listen(request => window.Dispatcher.InvokeAsync(() => Handle(app, window, request)).Task);
+
+    internal static void Listen(Func<string, Task> handle) => _ = Task.Run(async () =>
     {
         while (true)
         {
             try
             {
-                using var server = new NamedPipeServerStream(Channel, PipeDirection.In, 1, PipeTransmissionMode.Byte, PipeOptions.CurrentUserOnly);
+                using var server = new NamedPipeServerStream(Channel, PipeDirection.In, 1, PipeTransmissionMode.Byte, PipeOptions.CurrentUserOnly | PipeOptions.Asynchronous);
                 await server.WaitForConnectionAsync();
-                using var reader = new StreamReader(server);
-                var request = await reader.ReadLineAsync();
-                if (request is not null) await window.Dispatcher.InvokeAsync(() => Handle(app, window, request));
+                var request = await ReadRequest(server);
+                if (request is not null) await handle(request);
             }
             catch (Exception e)
             {
@@ -283,17 +307,44 @@ internal static class Program
         }
     });
 
-    // The click came to this new process, so it passes its right to take focus to the running one.
-    public static void Send(string request)
+    // A request is one short line. Anything slower or longer is dropped, so it cannot hold the pipe.
+    internal static async Task<string?> ReadRequest(Stream from)
+    {
+        using var patience = new CancellationTokenSource(2000);
+        var buffer = new byte[256];
+        var length = 0;
+        while (length < buffer.Length)
+        {
+            var got = await from.ReadAsync(buffer.AsMemory(length), patience.Token);
+            if (got == 0) break;
+            length += got;
+            var end = Array.IndexOf(buffer, (byte)'\n', 0, length);
+            if (end >= 0) return Encoding.UTF8.GetString(buffer, 0, end).Trim('\uFEFF', '\r', ' ');
+        }
+        return null;
+    }
+
+    /// <summary>Hands a request to the DeskShelf already running, and says which process that is.</summary>
+    public static int? Send(string request)
     {
         try
         {
+            // The click came to this new process, so it passes its right to take focus to the running one.
             AllowSetForegroundWindow(-1);
             using var client = new NamedPipeClientStream(".", Channel, PipeDirection.Out, PipeOptions.CurrentUserOnly);
             client.Connect(2000);
+            int? peer = GetNamedPipeServerProcessId(client.SafePipeHandle, out var id) ? (int)id : null;
             using var writer = new StreamWriter(client);
             writer.WriteLine(request);
+            return peer;
         }
-        catch (Exception e) when (e is TimeoutException or IOException or UnauthorizedAccessException) { Log.Write($"send: {e.GetType().Name}"); }
+        catch (Exception e) when (e is TimeoutException or IOException or UnauthorizedAccessException)
+        {
+            Log.Write($"send: {e.GetType().Name}");
+            return null;
+        }
     }
+
+    [System.Runtime.InteropServices.DllImport("kernel32.dll")]
+    private static extern bool GetNamedPipeServerProcessId(Microsoft.Win32.SafeHandles.SafePipeHandle pipe, out uint process);
 }

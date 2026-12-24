@@ -12,7 +12,10 @@ internal static class Ics
     /// <summary>One occurrence, in the person's local time. All-day events end at the following midnight.</summary>
     public sealed record Event(string Title, DateTime Start, DateTime End, bool AllDay, string Where);
 
-    private const int MostEvents = 20_000, MostPeriods = 40_000;
+    // Limits on work and results, whatever the file says. Work is shared by all events in one reading.
+    private const int MostEvents = 20_000, MostPeriods = 40_000, MostWork = 600_000, MostFound = 2_000;
+
+    private sealed class Budget { public int Left = MostWork; }
 
     private sealed class Raw
     {
@@ -23,6 +26,8 @@ internal static class Ics
         public TimeSpan? Length;
         public readonly List<DateTime> Skip = new(), Extra = new(); // instants in UTC, or dates
         public DateTime? Replaces;
+        // Lines that depend on the start's time zone, which may come after them.
+        public readonly List<(string Name, Dictionary<string, string> Parameters, string Value)> Later = new();
     }
 
     public static List<Event> Read(string text, DateTime from, DateTime to, TimeZoneInfo? local = null)
@@ -32,8 +37,10 @@ internal static class Ics
         // A moved or cancelled occurrence is listed again under the same id; it stands in for the original.
         var moved = all.Where(e => e.Replaces is not null).Select(e => (e.Uid, e.Replaces!.Value)).ToHashSet();
         var found = new List<Event>();
+        var work = new Budget();
         foreach (var e in all)
         {
+            if (found.Count >= MostFound) break;
             if (!e.HasStart || e.Cancelled) continue;
             var length = e.Length ?? (e.HasEnd ? e.End - e.Start : e.AllDay ? TimeSpan.FromDays(1) : TimeSpan.Zero);
             if (length < TimeSpan.Zero) length = TimeSpan.Zero;
@@ -53,7 +60,11 @@ internal static class Ics
             if (e.Rule.Length == 0 || e.Replaces is not null) Offer(e.Start);
             else
                 // A day of slack each side covers any difference between the event's zone and ours.
-                foreach (var wall in Repeats(e, from - length - TimeSpan.FromDays(2), to + TimeSpan.FromDays(2))) Offer(wall);
+                foreach (var wall in Repeats(e, from - length - TimeSpan.FromDays(2), to + TimeSpan.FromDays(2), work))
+                {
+                    Offer(wall);
+                    if (found.Count >= MostFound) break;
+                }
             foreach (var extra in e.Extra) Offer(extra);
         }
         return found.Distinct().OrderBy(e => e.Start.Date).ThenBy(e => !e.AllDay).ThenBy(e => e.Start).ThenBy(e => e.Title, StringComparer.CurrentCulture).ToList();
@@ -88,6 +99,7 @@ internal static class Ics
                 if (depth > 0) depth--;
                 else if (now is not null && value.Equals("VEVENT", StringComparison.OrdinalIgnoreCase))
                 {
+                    foreach (var (kind, how, written) in now.Later) Occasions(now, kind, how, written, local);
                     if (events.Count < MostEvents) events.Add(now);
                     now = null;
                 }
@@ -115,18 +127,26 @@ internal static class Ics
                     }
                     break;
                 case "EXDATE" or "RDATE" or "RECURRENCE-ID":
-                    foreach (var one in value.Split(','))
-                        if (Time(one, parameters, local) is var (at, atZone, atDay))
-                        {
-                            var instant = atDay ? at.Date : TimeZoneInfo.ConvertTimeToUtc(DateTime.SpecifyKind(at, DateTimeKind.Unspecified), atZone);
-                            if (name == "EXDATE") now.Skip.Add(instant);
-                            else if (name == "RECURRENCE-ID") now.Replaces = instant;
-                            else now.Extra.Add(atDay ? at : TimeZoneInfo.ConvertTime(DateTime.SpecifyKind(at, DateTimeKind.Unspecified), atZone, now.Zone));
-                        }
+                    now.Later.Add((name, parameters, value));
                     break;
             }
         }
         return events;
+    }
+
+    // Dates left out, added, or replaced by this event.
+    private static void Occasions(Raw e, string name, Dictionary<string, string> parameters, string value, TimeZoneInfo local)
+    {
+        foreach (var one in value.Split(','))
+        {
+            if (Time(one, parameters, local) is not var (at, zone, day)) continue;
+            var wall = DateTime.SpecifyKind(at, DateTimeKind.Unspecified);
+            if (!day && zone.IsInvalidTime(wall)) wall = wall.AddHours(1);
+            var instant = day ? at.Date : TimeZoneInfo.ConvertTimeToUtc(wall, zone);
+            if (name == "EXDATE") e.Skip.Add(instant);
+            else if (name == "RECURRENCE-ID") e.Replaces = instant;
+            else if (e.Extra.Count < MostFound) e.Extra.Add(day ? at : TimeZoneInfo.ConvertTime(wall, zone, e.Zone));
+        }
     }
 
     // Long lines are folded onto following lines that begin with a space.
@@ -208,13 +228,15 @@ internal static class Ics
 
     // ---- repeating events ----
 
-    private static IEnumerable<DateTime> Repeats(Raw e, DateTime from, DateTime to)
+    private static IEnumerable<DateTime> Repeats(Raw e, DateTime from, DateTime to, Budget work)
     {
         var rule = e.Rule.Split(';').Select(p => p.Split('=', 2)).Where(p => p.Length == 2)
             .GroupBy(p => p[0].ToUpperInvariant()).ToDictionary(g => g.Key, g => g.First()[1].ToUpperInvariant());
         string Get(string key) => rule.GetValueOrDefault(key, "");
         var frequency = Get("FREQ");
-        if (frequency is not ("DAILY" or "WEEKLY" or "MONTHLY" or "YEARLY")) { yield return e.Start; yield break; }
+        // Rule parts we do not work out: better the first date alone than wrong ones.
+        var unknown = rule.Keys.Any(k => k is "BYWEEKNO" or "BYYEARDAY" or "BYHOUR" or "BYMINUTE" or "BYSECOND");
+        if (unknown || frequency is not ("DAILY" or "WEEKLY" or "MONTHLY" or "YEARLY")) { yield return e.Start; yield break; }
         var every = int.TryParse(Get("INTERVAL"), out var i) && i > 0 ? Math.Min(i, 1000) : 1;
         var count = int.TryParse(Get("COUNT"), out var c) && c > 0 ? c : int.MaxValue;
         var until = DateTime.MaxValue;
@@ -245,8 +267,9 @@ internal static class Ics
             } - 1);
 
         var seen = 0;
-        for (var k = skip; k < skip + MostPeriods; k++)
+        for (var k = skip; k < skip + MostPeriods && work.Left > 0; k++)
         {
+            work.Left--;
             DateTime period;
             var candidates = new List<DateTime>();
             switch (frequency)
@@ -268,8 +291,13 @@ internal static class Ics
                     break;
                 default:
                     period = new DateTime(Math.Min(first.Year + k * every, 9000), 1, 1);
-                    foreach (var month in months.Count > 0 ? months.Where(m => m is >= 1 and <= 12) : new[] { first.Month })
-                        candidates.AddRange(InMonth(new DateTime(period.Year, month, 1), days, dates, first.Day));
+                    // "Every Monday" or "the 20th Monday" with no month named counts through the whole year.
+                    if (months.Count == 0 && days.Count > 0 && dates.Count == 0)
+                        candidates.AddRange(Weekdays(Enumerable.Range(0, DateTime.IsLeapYear(period.Year) ? 366 : 365).Select(n => period.AddDays(n)).ToList(), days));
+                    else
+                        foreach (var month in months.Count > 0 ? months.Where(m => m is >= 1 and <= 12)
+                                     : dates.Count > 0 ? Enumerable.Range(1, 12) : new[] { first.Month })
+                            candidates.AddRange(InMonth(new DateTime(period.Year, month, 1), days, dates, first.Day));
                     break;
             }
             if (period > to || period > until) yield break;
@@ -281,6 +309,8 @@ internal static class Ics
             {
                 var when = date + e.Start.TimeOfDay;
                 if (when < e.Start) continue;
+                // A repeat that lands in the hour the clocks skip does not happen, and does not count.
+                if (!e.AllDay && when != e.Start && e.Zone.IsInvalidTime(DateTime.SpecifyKind(when, DateTimeKind.Unspecified))) continue;
                 if (when > until || ++seen > count) yield break;
                 if (when >= from && when <= to) yield return when;
             }
@@ -293,18 +323,21 @@ internal static class Ics
         var all = Enumerable.Range(0, length).Select(n => month.AddDays(n)).ToList();
         if (days.Count > 0)
         {
-            var chosen = days.SelectMany(d =>
-            {
-                var matching = all.Where(x => x.DayOfWeek == d.Day).ToList();
-                if (d.Nth == 0) return matching;
-                var at = d.Nth > 0 ? d.Nth - 1 : matching.Count + d.Nth;
-                return at >= 0 && at < matching.Count ? new List<DateTime> { matching[at] } : new List<DateTime>();
-            });
+            var chosen = Weekdays(all, days);
             return dates.Count > 0 ? chosen.Where(x => dates.Any(n => Matches(x, n))) : chosen;
         }
         if (dates.Count > 0) return all.Where(x => dates.Any(n => Matches(x, n)));
         return usual <= length ? new[] { all[usual - 1] } : Array.Empty<DateTime>(); // no 31st of June
     }
+
+    // "TU", "2TU" or "-1TU" within a run of days.
+    private static IEnumerable<DateTime> Weekdays(List<DateTime> span, List<(int Nth, DayOfWeek Day)> days) => days.SelectMany(d =>
+    {
+        var matching = span.Where(x => x.DayOfWeek == d.Day).ToList();
+        if (d.Nth == 0) return matching;
+        var at = d.Nth > 0 ? d.Nth - 1 : matching.Count + d.Nth;
+        return at >= 0 && at < matching.Count ? new List<DateTime> { matching[at] } : new List<DateTime>();
+    });
 
     // Day of the month, counting from the end when negative.
     private static bool Matches(DateTime date, int n) =>

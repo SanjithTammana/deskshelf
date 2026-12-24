@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Windows;
 using Microsoft.Win32;
@@ -6,8 +7,8 @@ using static DeskShelf.Native;
 namespace DeskShelf;
 
 /// <summary>
-/// Per-user install, update and removal; no administrator rights. The program goes in one folder and
-/// the person's layout in another, so an update only ever replaces the program.
+/// Per-user install, update and removal; no administrator rights. The program is one file in its own
+/// folder and the person's layout is in another, so an update only ever replaces the program.
 /// </summary>
 internal static class Installer
 {
@@ -22,13 +23,16 @@ internal static class Installer
     /// <summary>The copy that may claim startup, Start and pinned buttons: the installed one, else whichever runs.</summary>
     public static bool IsThisTheCopyToKeep => IsInstalledCopy || !IsInstalled;
 
+    // A published build is one file; a plain "dotnet build" leaves the program spread over a folder.
+    private static bool IsOneFile => !File.Exists(Path.Combine(AppContext.BaseDirectory, "DeskShelf.dll"));
+
     private static bool Same(string? a, string b) =>
         a is not null && string.Equals(Path.GetFullPath(a).TrimEnd('\\'), Path.GetFullPath(b).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase);
 
     /// <summary>Asks whether to install or update. True: there is nothing left for this process to do.</summary>
     public static bool Offer()
     {
-        if (IsInstalledCopy) return false;
+        if (IsInstalledCopy || !IsOneFile) return false;
         var question = IsInstalled
             ? "Update the installed DeskShelf to this version? Your layout and themes are kept.\n\nYes: update and start it.\nNo: just run this copy once."
             : "Install DeskShelf for your account? No administrator rights are needed.\n\nYes: install and start it.\nNo: just run it this time.";
@@ -42,72 +46,91 @@ internal static class Installer
 
     public static void Install()
     {
+        using var only = OneAtATime();
+        if (only is null) return;
         try
         {
             if (!IsInstalledCopy)
             {
-                var earlier = Pins.StartupTarget();
-                StopRunning();
-                CopyProgram(AppContext.BaseDirectory);
-                Migrate(earlier);
+                if (!IsOneFile) { Warn("This is a development build. Make a single file first:\ndotnet publish -c Release -o dist"); return; }
+                if (!StopRunning(out var running)) { Warn("DeskShelf is still running and did not close. Close it and try again."); return; }
+                Replace(Environment.ProcessPath!, Paths.InstalledExe);
+                Migrate(running);
             }
             Directory.CreateDirectory(Pins.StartFolder);
-            WriteLink(Path.Combine(Pins.StartFolder, "DeskShelf.lnk"), Paths.InstalledExe, "", null, "DeskShelf.Home");
+            WriteLink(Path.Combine(Pins.StartFolder, "DeskShelf.lnk"), Paths.InstalledExe, "", null, Pins.HomeId);
+            // Starts with Windows from the first day, unless the person has turned that off.
+            if (Board.Load(Paths.State)?.Match.Startup ?? true) Pins.WriteStartup(Paths.InstalledExe);
             Register();
             Process.Start(new ProcessStartInfo(Paths.InstalledExe, "--startup") { UseShellExecute = true });
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or Win32Exception)
         {
             Log.Write($"install: {e.GetType().Name} {e.HResult:X8}");
-            MessageBox.Show($"DeskShelf could not be installed.\n\n{e.Message}", "DeskShelf", MessageBoxButton.OK, MessageBoxImage.Warning);
+            Warn($"DeskShelf could not be installed.\n\n{e.Message}");
         }
     }
 
-    // A released build is one file. A development build is a folder of them.
-    private static void CopyProgram(string from)
+    private static void Warn(string text) => MessageBox.Show(text, "DeskShelf", MessageBoxButton.OK, MessageBoxImage.Warning);
+
+    // Two installers at once would write the same file.
+    private static Mutex? OneAtATime()
     {
-        Directory.CreateDirectory(Paths.InstallFolder);
-        if (!File.Exists(Path.Combine(from, "DeskShelf.dll")))
+        var only = new Mutex(true, "DeskShelf.setup", out var first);
+        if (first) return only;
+        only.Dispose();
+        Warn("DeskShelf is already being installed or removed.");
+        return null;
+    }
+
+    // Copied beside the old program and swapped in, so a full disk or a crash cannot leave half of one.
+    internal static void Replace(string from, string to)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(to)!);
+        var fresh = to + ".new";
+        try
         {
-            CopyOver(Environment.ProcessPath!, Paths.InstalledExe);
-            return;
+            File.Copy(from, fresh, true);
+            for (var attempt = 0; ; attempt++)
+                try { File.Move(fresh, to, true); return; }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException && attempt < 20) { Thread.Sleep(250); } // the old program is still letting go
         }
-        foreach (var file in Directory.EnumerateFiles(from))
+        finally { File.Delete(fresh); }
+    }
+
+    // Ask the DeskShelf that is running to close, so it can tidy up; end it only if it will not. It is
+    // known by answering on our channel, not by its file's name.
+    private static bool StopRunning(out string? program)
+    {
+        program = null;
+        if (!Mutex.TryOpenExisting(Program.Single, out var held)) return true;
+        held.Dispose();
+        if (Program.Send("quit") is not { } id) return false;
+        try
         {
-            var name = Path.GetFileName(file);
-            if (name.StartsWith("board.json") || name.StartsWith("old-wallpaper") || name.EndsWith(".log")) continue;
-            CopyOver(file, Path.Combine(Paths.InstallFolder, name));
+            using var other = Process.GetProcessById(id);
+            try { program = other.MainModule?.FileName; }
+            catch (Win32Exception e) { Log.Write($"stop: {e.GetType().Name}"); }
+            if (other.WaitForExit(8000)) return true;
+            other.Kill();
+            return other.WaitForExit(4000);
         }
-    }
-
-    // The old program may take a moment to let go of its file.
-    private static void CopyOver(string from, string to)
-    {
-        for (var attempt = 0; ; attempt++)
-            try { File.Copy(from, to, true); return; }
-            catch (IOException) when (attempt < 20) { Thread.Sleep(250); }
-    }
-
-    // Ask a running DeskShelf to close, so it can tidy up; end it only if it cannot hear the request.
-    private static void StopRunning()
-    {
-        var others = Process.GetProcessesByName("DeskShelf").Where(p => p.Id != Environment.ProcessId).ToList();
-        if (others.Count == 0) return;
-        Program.Send("quit");
-        foreach (var other in others)
-            using (other)
-            {
-                if (other.WaitForExit(6000)) continue;
-                try { other.Kill(); other.WaitForExit(3000); }
-                catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception) { Log.Write($"stop: {e.GetType().Name}"); }
-            }
+        catch (ArgumentException) { return true; } // it has already gone
+        catch (Exception e) when (e is InvalidOperationException or Win32Exception)
+        {
+            Log.Write($"stop: {e.GetType().Name}");
+            return false;
+        }
     }
 
     /// <summary>Earlier copies kept their data beside the program; bring it across once.</summary>
-    public static void Migrate(string? earlierExe)
+    public static void Migrate(string? running = null)
     {
-        foreach (var old in new[] { earlierExe is null ? null : Path.GetDirectoryName(earlierExe), AppContext.BaseDirectory })
-            if (old is not null && File.Exists(Path.Combine(old, "DeskShelf.dll")) && MigrateFrom(old, Paths.Data)) return;
+        var programs = new[] { running, Pins.StartupTarget() }.Concat(OurShortcuts().Select(link => (string?)ReadLink(link).Target));
+        var folders = programs.Where(p => !string.IsNullOrEmpty(p)).Select(p => Path.GetDirectoryName(p)!)
+            .Append(AppContext.BaseDirectory).Distinct(StringComparer.OrdinalIgnoreCase);
+        foreach (var old in folders)
+            if (File.Exists(Path.Combine(old, "DeskShelf.dll")) && MigrateFrom(old, Paths.Data)) return;
     }
 
     internal static bool MigrateFrom(string old, string data)
@@ -125,13 +148,17 @@ internal static class Installer
         }
         var backup = Path.Combine(old, "board.json.bak");
         if (File.Exists(backup)) File.Copy(backup, state + ".bak", true);
-        File.Copy(Path.Combine(old, "board.json"), state); // last: its presence means the move is complete
 
-        if (Board.Load(state) is { } board && board.Match.OldWallpaper.Length > 0)
+        // The layout is finished under another name: its own name says the whole move is done.
+        var draft = state + ".moving";
+        File.Copy(Path.Combine(old, "board.json"), draft, true);
+        if (Board.Load(draft) is { } board && board.Match.OldWallpaper.Length > 0)
         {
             var moved = Path.Combine(data, Path.GetFileName(board.Match.OldWallpaper));
-            if (File.Exists(moved)) { board.Match.OldWallpaper = moved; board.Save(state); }
+            if (File.Exists(moved)) { board.Match.OldWallpaper = moved; board.Save(draft); }
         }
+        File.Move(draft, state);
+        File.Delete(draft + ".bak");
         Log.Write("moved the layout from an earlier copy");
         return true;
     }
@@ -148,12 +175,13 @@ internal static class Installer
         }
     }
 
-    // Shortcuts on the taskbar and in our Start folder that run a DeskShelf, wherever it is.
-    private static IEnumerable<string> OurShortcuts() =>
+    // Shortcuts on the taskbar and in our Start folder that DeskShelf made: they carry its identity,
+    // whatever the program they run is called.
+    internal static IEnumerable<string> OurShortcuts() =>
         new[] { Match.TaskbarFolder, Pins.StartFolder }
             .Where(Directory.Exists)
             .SelectMany(folder => Directory.GetFiles(folder, "*.lnk"))
-            .Where(link => Path.GetFileName(ReadLink(link).Target).Equals("DeskShelf.exe", StringComparison.OrdinalIgnoreCase));
+            .Where(link => LinkAppId(link) is { } id && (id == Pins.HomeId || id.StartsWith(Pins.GroupIdPrefix, StringComparison.Ordinal)));
 
     // Listed under Settings, Apps, like any installed program.
     private static void Register()
@@ -174,7 +202,9 @@ internal static class Installer
     {
         if (!quiet && MessageBox.Show($"Remove DeskShelf? Your Windows look is put back. Your layout stays in {Paths.Data} in case you return.",
                 "DeskShelf", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
-        StopRunning();
+        using var only = OneAtATime();
+        if (only is null) return;
+        if (!StopRunning(out _)) { Warn("DeskShelf is still running and did not close. Close it and try again."); return; }
         if (Board.Load(Paths.State) is { } board)
         {
             Match.Restore(board, Paths.Data);
@@ -183,10 +213,28 @@ internal static class Installer
         foreach (var link in OurShortcuts().ToList()) File.Delete(link);
         Pins.SetStartup(false);
         if (Directory.Exists(Pins.StartFolder) && !Directory.EnumerateFileSystemEntries(Pins.StartFolder).Any()) Directory.Delete(Pins.StartFolder);
-        Registry.CurrentUser.DeleteSubKeyTree(Listed, false);
-        // A program cannot delete itself while running, so a short-lived command finishes the job.
-        if (IsInstalledCopy)
-            Process.Start(new ProcessStartInfo("cmd.exe", $"/c ping -n 4 127.0.0.1 >nul & del /f /q \"{Paths.InstallFolder}\\*\" & rmdir \"{Paths.InstallFolder}\"")
-                { CreateNoWindow = true, UseShellExecute = false, WorkingDirectory = Path.GetTempPath() });
+        RemoveLater(Environment.ProcessId, Paths.InstalledExe, @"HKCU:\" + Listed)?.Dispose();
+    }
+
+    // A program cannot delete its own file while running, so PowerShell finishes once that process has
+    // gone. Only the program is removed, and its folder only if nothing else is in it. The paths travel
+    // as environment variables, never as part of the command.
+    internal static Process? RemoveLater(int waitFor, string program, string registryKey)
+    {
+        const string script =
+            "Wait-Process -Id $env:DS_WAIT -ErrorAction SilentlyContinue; " +
+            "foreach ($f in $env:DS_PROGRAM, ($env:DS_PROGRAM + '.new')) { " +
+            "for ($i = 0; $i -lt 40 -and (Test-Path -LiteralPath $f); $i++) { Remove-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue; Start-Sleep -Milliseconds 250 } }; " +
+            "$d = Split-Path -LiteralPath $env:DS_PROGRAM; " +
+            "if ((Test-Path -LiteralPath $d) -and -not (Get-ChildItem -LiteralPath $d -Force)) { Remove-Item -LiteralPath $d }; " +
+            "if ($env:DS_KEY -and -not (Test-Path -LiteralPath $env:DS_PROGRAM)) { Remove-Item -LiteralPath $env:DS_KEY -Recurse -ErrorAction SilentlyContinue }";
+        var start = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe"))
+            { CreateNoWindow = true, UseShellExecute = false, WorkingDirectory = Path.GetTempPath() };
+        foreach (var argument in new[] { "-NoProfile", "-NonInteractive", "-Command", script }) start.ArgumentList.Add(argument);
+        start.Environment["DS_WAIT"] = waitFor.ToString();
+        start.Environment["DS_PROGRAM"] = program;
+        start.Environment["DS_KEY"] = registryKey;
+        start.Environment.Remove("PSModulePath"); // another PowerShell's modules would get in the way
+        return Process.Start(start);
     }
 }

@@ -138,8 +138,6 @@ internal sealed partial class BoardWindow
         if (page < 0 || page >= Board.MostPages || alone || _turnBy == 0) return;
         Board.Page = page;
         if (!_pulling) _tile.Page = page;
-        _target = null;
-        _carried = null;
         Rebuild();
         Arrive(_turnBy > 0);
         Move(_at);

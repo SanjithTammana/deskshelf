@@ -35,6 +35,17 @@ internal static class Match
 
     internal static string TaskbarFolder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), @"Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar");
 
+    /// <summary>Notes how Windows looks before anything is changed. Saved to disk ahead of <see cref="Apply"/>,
+    /// so a crash in the middle still leaves the way back.</summary>
+    public static void Remember(Board board, string data)
+    {
+        var m = board.Match;
+        if (m.Wallpaper) Try("remember wallpaper", () => RememberWallpaper(m, data));
+        if (m.Colors || m.TaskbarColor) Try("remember colors", () => RememberColors(m));
+        if (m.TaskbarColor) Try("remember taskbar color", () => RememberAccent(m));
+        if (m.HideIcons) Try("remember desktop icons", () => { if (IconsShown()) m.IconsHidden = true; });
+    }
+
     public static void Apply(Board board, string data)
     {
         var m = board.Match;
@@ -57,7 +68,6 @@ internal static class Match
         Try("colors", () => RestoreColors(m));
         Try("taskbar", () => RestoreTaskbar(data));
         Try("taskbar color", () => RestoreAccent(m));
-        Try("startup", () => Pins.SetStartup(false));
         m.Applied = false;
     }
 
@@ -69,18 +79,24 @@ internal static class Match
 
     // ---- wallpaper ----
 
+    private static void RememberWallpaper(MatchState m, string data)
+    {
+        var current = DeskShelf.Wallpaper.Current();
+        var ours = current.StartsWith(Path.Combine(data, "wallpapers"), StringComparison.OrdinalIgnoreCase);
+        if (m.OldWallpaper.Length > 0 || !File.Exists(current) || ours) return;
+        // A copy, because Windows may overwrite the file it was showing.
+        Directory.CreateDirectory(data);
+        var copy = Path.Combine(data, "old-wallpaper" + (Path.GetExtension(current) is { Length: > 0 } e ? e : ".jpg"));
+        File.Copy(current, copy, true);
+        m.OldWallpaper = copy;
+    }
+
     private static void SetWallpaper(Board board, string data)
     {
         var folder = Path.Combine(data, "wallpapers");
         Directory.CreateDirectory(folder);
+        RememberWallpaper(board.Match, data);
         var current = DeskShelf.Wallpaper.Current();
-        if (board.Match.OldWallpaper.Length == 0 && File.Exists(current) && !current.StartsWith(folder, StringComparison.OrdinalIgnoreCase))
-        {
-            // A copy, because Windows may overwrite the file it was showing.
-            var copy = Path.Combine(data, "old-wallpaper" + (Path.GetExtension(current) is { Length: > 0 } e ? e : ".jpg"));
-            File.Copy(current, copy, true);
-            board.Match.OldWallpaper = copy;
-        }
         var (w, h) = DeskShelf.Wallpaper.Screen;
         var t = board.Theme;
         var key = Hash($"v2{t.Back1}{t.Back2}{t.Accent}{t.Ink}{t.Pattern}{t.Photo}{w}x{h}");
@@ -91,7 +107,12 @@ internal static class Match
 
     private static void RestoreWallpaper(MatchState m)
     {
-        if (m.OldWallpaper.Length > 0 && File.Exists(m.OldWallpaper)) DeskShelf.Wallpaper.Set(m.OldWallpaper);
+        // If Windows refuses, the record stays so it can be tried again.
+        if (m.OldWallpaper.Length > 0 && File.Exists(m.OldWallpaper) && !DeskShelf.Wallpaper.Set(m.OldWallpaper))
+        {
+            Log.Write("match: Windows would not take the old wallpaper back");
+            return;
+        }
         m.OldWallpaper = "";
     }
 
@@ -111,12 +132,18 @@ internal static class Match
         return view;
     }
 
+    private static bool IconsShown()
+    {
+        var view = DesktopView();
+        var list = view == IntPtr.Zero ? IntPtr.Zero : FindWindowEx(view, IntPtr.Zero, "SysListView32", null);
+        return list != IntPtr.Zero && IsWindowVisible(list);
+    }
+
     public static void ShowDesktopIcons(MatchState m, bool show)
     {
         var view = DesktopView();
         if (view == IntPtr.Zero) return;
-        var list = FindWindowEx(view, IntPtr.Zero, "SysListView32", null);
-        var shown = list != IntPtr.Zero && IsWindowVisible(list);
+        var shown = IconsShown();
         if (show)
         {
             if (!shown && m.IconsHidden) SendMessage(view, 0x111, 0x7402, IntPtr.Zero);
@@ -131,11 +158,17 @@ internal static class Match
 
     // ---- light or dark ----
 
+    private static void RememberColors(MatchState m)
+    {
+        using var key = Registry.CurrentUser.OpenSubKey(Personalize);
+        foreach (var name in ColorValues)
+            m.OldColors.TryAdd(name, key?.GetValue(name) is int v ? v : 1);
+    }
+
     private static void SetColors(MatchState m, bool light)
     {
+        RememberColors(m);
         using var key = Registry.CurrentUser.CreateSubKey(Personalize);
-        foreach (var name in ColorValues)
-            m.OldColors.TryAdd(name, key.GetValue(name) is int v ? v : 1);
         key.SetValue("AppsUseLightTheme", light ? 1 : 0);
         key.SetValue("SystemUsesLightTheme", light && !m.TaskbarColor ? 1 : 0);
         key.SetValue("EnableTransparency", 1);
@@ -164,19 +197,24 @@ internal static class Match
         (Dwm, "AccentColor"), (Dwm, "ColorizationColor"), (Dwm, "ColorizationAfterglow"), (Personalize, "ColorPrevalence")
     };
 
+    private static void RememberAccent(MatchState m)
+    {
+        if (m.OldAccent.Count > 0) return;
+        foreach (var (path, name) in AccentValues)
+        {
+            using var read = Registry.CurrentUser.OpenSubKey(path);
+            m.OldAccent[path + "|" + name] = read?.GetValue(name) switch
+            {
+                byte[] bytes => "b:" + Convert.ToBase64String(bytes),
+                int number => "d:" + number,
+                _ => ""
+            };
+        }
+    }
+
     private static void ColorTaskbar(MatchState m, Theme theme)
     {
-        if (m.OldAccent.Count == 0)
-            foreach (var (path, name) in AccentValues)
-            {
-                using var read = Registry.CurrentUser.OpenSubKey(path);
-                m.OldAccent[path + "|" + name] = read?.GetValue(name) switch
-                {
-                    byte[] bytes => "b:" + Convert.ToBase64String(bytes),
-                    int number => "d:" + number,
-                    _ => ""
-                };
-            }
+        RememberAccent(m);
 
         var bar = theme.BarColor;
         var ink = DeskShelf.Theme.Parse(theme.Ink);
@@ -196,8 +234,8 @@ internal static class Match
         dwm.SetValue("AccentColor", abgr, RegistryValueKind.DWord);
         dwm.SetValue("ColorizationColor", argb, RegistryValueKind.DWord);
         dwm.SetValue("ColorizationAfterglow", argb, RegistryValueKind.DWord);
+        RememberColors(m);
         using var personal = Registry.CurrentUser.CreateSubKey(Personalize);
-        m.OldColors.TryAdd("SystemUsesLightTheme", personal.GetValue("SystemUsesLightTheme") is int system ? system : 1);
         personal.SetValue("SystemUsesLightTheme", 0, RegistryValueKind.DWord);
         // Off and on again, or the taskbar can keep the previous colour.
         personal.SetValue("ColorPrevalence", 0, RegistryValueKind.DWord);
@@ -238,7 +276,7 @@ internal static class Match
             if (target.Equals(Environment.ProcessPath, StringComparison.OrdinalIgnoreCase)) continue;
             var saved = Path.Combine(backup, Path.GetFileName(link));
             // Ours if it points into a taskbar-icons folder we hold the original for, even an earlier version's.
-            var ours = File.Exists(saved) && Path.GetFileName(Path.GetDirectoryName(icon.Split(',')[0])) == "taskbar-icons";
+            var ours = File.Exists(saved) && IsThemed(icon);
             if (!ours) File.Copy(link, saved, true); // new, or rewritten by an update
             if (!File.Exists(saved)) continue;
             var themed = Path.Combine(icons, Hash($"{Path.GetFileName(link)}{t.Tile}{t.Ink}{t.Recolor}{File.GetLastWriteTimeUtc(saved).Ticks}") + ".ico");
@@ -262,7 +300,7 @@ internal static class Match
             if (!target.Equals(Environment.ProcessPath, StringComparison.OrdinalIgnoreCase)) continue;
             var (key, apps) = arguments.StartsWith("--group ") && board.Tiles.FirstOrDefault(x => x.Id == arguments[8..]) is { } tile
                 ? (tile.Id, tile.Apps.Where(Board.Exists).ToList())
-                : arguments.StartsWith("--open ") && arguments[7..].Trim('"') is var path && Board.Exists(path)
+                : arguments.StartsWith("--open ") && Pins.Unquote(arguments[7..]) is var path && Board.Exists(path)
                     ? ("a" + Hash(path.ToLowerInvariant()), new List<string> { path })
                     : ("", new List<string>());
             if (apps.Count == 0) continue;
@@ -274,6 +312,9 @@ internal static class Match
         }
     }
 
+    private static bool IsThemed(string icon) => Path.GetFileName(Path.GetDirectoryName(icon.Split(',')[0])) == "taskbar-icons";
+
+    // Only the icon is ours, so only the icon goes back: an app's update may have changed the rest since.
     internal static void RestoreTaskbar(string data)
     {
         var backup = Path.Combine(data, "taskbar-original");
@@ -281,7 +322,12 @@ internal static class Match
         foreach (var saved in Directory.EnumerateFiles(backup, "*.lnk"))
         {
             var link = Path.Combine(TaskbarFolder, Path.GetFileName(saved));
-            if (File.Exists(link)) { File.Copy(saved, link, true); Refresh(link); }
+            if (File.Exists(link) && IsThemed(ReadLink(link).Icon))
+            {
+                var (icon, index) = IconOf(saved);
+                EditLink(link, icon: icon, iconIndex: index);
+                Refresh(link);
+            }
             File.Delete(saved);
         }
     }

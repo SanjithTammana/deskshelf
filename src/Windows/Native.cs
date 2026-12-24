@@ -41,11 +41,19 @@ internal static class Native
         return (target.ToString(), arguments.ToString(), icon.ToString());
     }
 
+    /// <summary>A shortcut's icon file and which of the icons in it.</summary>
+    public static (string File, int Index) IconOf(string file)
+    {
+        var icon = new StringBuilder(520);
+        Load(file, 0).GetIconLocation(icon, icon.Capacity, out var index);
+        return (icon.ToString(), index);
+    }
+
     /// <summary>Changes one thing about a shortcut; everything else, its app identity included, is kept.</summary>
-    public static void EditLink(string file, string? icon = null, string? target = null)
+    public static void EditLink(string file, string? icon = null, string? target = null, int iconIndex = 0)
     {
         var link = Load(file, 2);
-        if (icon is not null) link.SetIconLocation(icon, 0);
+        if (icon is not null) link.SetIconLocation(icon, iconIndex);
         if (target is not null)
         {
             link.SetPath(target);

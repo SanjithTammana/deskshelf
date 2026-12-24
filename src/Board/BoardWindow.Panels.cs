@@ -96,7 +96,9 @@ internal sealed partial class BoardWindow
         CloseOverlay();
         Rebuild();
         Changed();
-        if ((apply || Board.Match.Applied) && !Simulating) MatchRequested?.Invoke();
+        if (Simulating) return;
+        Pins.SetStartup(Board.Match.Startup); // whether or not the rest of Windows is being matched
+        if (apply || Board.Match.Applied) MatchRequested?.Invoke();
     }
 
     private void ShowOverlay()

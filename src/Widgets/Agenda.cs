@@ -44,14 +44,25 @@ internal static partial class Widgets
             box.Children.Add(Ask("Agenda", "Add calendar", setUp));
             return box;
         }
+        var busy = false;
+        (string? Text, DateTime Day, List<Ics.Event> Events) read = (null, default, new());
         Live(box, 60, async () =>
         {
-            var (text, failed) = await CalendarText(source);
-            var now = DateTime.Now;
-            // Reading a large calendar takes a moment; do it off the thread that draws.
-            var events = text is null ? null : await Task.Run(() => Ics.Read(text, now, now.Date.AddDays(14)));
-            box.Children.Clear();
-            box.Children.Add(events is null ? Waiting("Agenda", failed) : List(events, now, t.W, t.H));
+            if (busy) return; // the last round is still reading
+            busy = true;
+            try
+            {
+                var (text, failed) = await CalendarText(source);
+                var now = DateTime.Now;
+                // Reading a large calendar takes a moment; do it off the thread that draws, and only
+                // when there is something new to read.
+                if (text is not null && (text != read.Text || now.Date != read.Day))
+                    read = (text, now.Date, await Task.Run(() => Ics.Read(text, now.Date, now.Date.AddDays(14))));
+                box.Children.Clear();
+                box.Children.Add(text is null ? Waiting("Agenda", failed)
+                    : List(read.Events.Where(e => e.End > now || (e.End == e.Start && e.Start >= now)).ToList(), now, t.W, t.H));
+            }
+            finally { busy = false; }
         });
         return box;
     }

@@ -47,7 +47,7 @@ If another program already uses `Ctrl+Alt+Space`, DeskShelf takes `Alt+Shift+Spa
 | Widget | Shows | Set up |
 |---|---|---|
 | Clock | Dot, digital or analog face | — |
-| Weather | Now, and the next three days | Pick a city |
+| Weather | Now, today's high and low; three days ahead at the widest size | Pick a city |
 | Agenda | Your next two weeks | Paste a calendar link, or choose an `.ics` file |
 | Calendar, Notes, Battery, Now playing | | — |
 | System, Task manager | Processor, memory, disk, network, busiest apps | — |
@@ -78,7 +78,8 @@ Built-in themes, or your own colours, background and glass. Icons are redrawn in
 - Windows does not let Settings, Start, Search, Task view or the tray be restyled.
 - A pinned Store app keeps its own taskbar icon until you unpin it. A themed Store app may lose its badge while DeskShelf runs.
 - *Show desktop* (`Win+D`) is detected from Windows' window layout, which a future Windows update could change.
-- Developed on Windows 11 on Arm. The x64 build is checked automatically; older Windows 10 versions are untried.
+- Developed on Windows 11 on Arm. Both builds run the self test automatically; older Windows 10 versions are untried.
+- Calendar rules using week numbers, days of the year or times of day show only their first date.
 
 ## Build from source
 
@@ -88,7 +89,7 @@ Needs the [.NET 10 SDK](https://dotnet.microsoft.com/download).
 dotnet publish -c Release -o dist
 ```
 
-Run `dist\DeskShelf.exe`, or `dist\DeskShelf.exe --install`.
+That makes one self-contained file. Run `dist\DeskShelf.exe`, or `dist\DeskShelf.exe --install`.
 
 The self test drives the real gesture handlers without touching your mouse, layout or Windows settings:
 
@@ -97,7 +98,7 @@ dotnet publish -c Release -p:SelfTest=true -o selftest/next
 ```
 
 ```powershell
-Start-Process selftest/next/DeskShelf.exe -ArgumentList '--selftest', "$PWD/selftest/results" -Wait; Get-Content selftest/results/selftest.txt
+Start-Process selftest/next/DeskShelf.exe -ArgumentList '--selftest', "`"$PWD/selftest/results`"" -Wait; Get-Content selftest/results/selftest.txt
 ```
 
 | Folder | Holds |

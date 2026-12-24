@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Text.Json;
 using Microsoft.Win32;
 using static DeskShelf.Native;
 
@@ -14,16 +15,43 @@ internal sealed class RunningIcons
 {
     private const string Prefix = "DeskShelf.Icon.";
 
-    private sealed record Done(string? Original, string Source, string Key, string Relaunch, string Name, string Icon);
+    private sealed record Done(string Source, string Key, string Relaunch, string Name, string Icon);
+
+    /// <summary>What a window said about itself before we changed it, and whose window it was.</summary>
+    internal sealed record Before(uint Process, string? Id = null, string? Command = null, string? Name = null, string? Icon = null);
 
     private readonly Dictionary<IntPtr, Done> _done = new();
+    private Dictionary<IntPtr, Before> _before = new(); // also on disk, in case DeskShelf is ended without tidying up
     private readonly HashSet<IntPtr> _refused = new();
     private readonly Dictionary<IntPtr, long> _left = new(); // pinned or unknown: when to look again
     private readonly object _gate = new();
     private readonly string _folder;
     private volatile bool _stopped;
 
-    public RunningIcons() => _folder = Path.Combine(Paths.Data, "running-icons");
+    public RunningIcons()
+    {
+        _folder = Path.Combine(Paths.Data, "running-icons");
+        _before = Recall(_folder);
+    }
+
+    private static string Notes(string folder) => Path.Combine(folder, "before.json");
+
+    internal static Dictionary<IntPtr, Before> Recall(string folder)
+    {
+        try
+        {
+            if (File.Exists(Notes(folder)) && JsonSerializer.Deserialize<Dictionary<long, Before>>(File.ReadAllText(Notes(folder))) is { } kept)
+                return kept.ToDictionary(p => (IntPtr)p.Key, p => p.Value);
+        }
+        catch (Exception e) when (e is JsonException or IOException or UnauthorizedAccessException) { Log.Write($"running icons: notes: {e.GetType().Name}"); }
+        return new();
+    }
+
+    internal static void Keep(string folder, Dictionary<IntPtr, Before> before)
+    {
+        Directory.CreateDirectory(folder);
+        File.WriteAllText(Notes(folder), JsonSerializer.Serialize(before.ToDictionary(p => (long)p.Key, p => p.Value)));
+    }
 
     public void Start(BoardWindow window)
     {
@@ -100,11 +128,18 @@ internal sealed class RunningIcons
                     }
 
                     Directory.CreateDirectory(_folder);
+                    // Noted before the first change, and kept while the window is themed.
+                    var known = _before.TryGetValue(h, out var was) && was.Process == process;
+                    if (done is null && (!ours || !known))
+                    {
+                        _before[h] = ours ? new Before(process)
+                            : new Before(process, current, WindowProperty(h, RelaunchCommand), WindowProperty(h, RelaunchName), WindowProperty(h, RelaunchIcon));
+                        Keep(_folder, _before);
+                    }
                     var icon = Path.Combine(_folder, $"{Match.Hash(key!)}-{look}.ico");
                     if (!File.Exists(icon)) Pins.WriteIcon(icon, new List<string> { source }, theme.Recolor);
-                    var original = done is not null ? done.Original : ours ? null : current;
+                    _done[h] = new Done(source, key!, relaunch!, name!, icon);
                     Apply(h, ButtonId(key!, look, (pins ??= Pinned()).Ours), relaunch!, name!, icon);
-                    _done[h] = new Done(original, source, key!, relaunch!, name!, icon);
                 }
                 catch (Exception e)
                 {
@@ -113,6 +148,9 @@ internal sealed class RunningIcons
                 }
             }
             foreach (var gone in _done.Keys.Where(h => !IsWindow(h)).ToList()) _done.Remove(gone);
+            var closed = _before.Keys.Where(h => !IsWindow(h)).ToList();
+            foreach (var gone in closed) _before.Remove(gone);
+            if (closed.Count > 0) Keep(_folder, _before);
         }
     }
 
@@ -133,27 +171,33 @@ internal sealed class RunningIcons
         SetWindowProperty(window, AppModelId, id);
     }
 
-    internal static void Release(IntPtr window, string? original)
+    internal static void Release(IntPtr window, Before? was)
     {
-        SetWindowProperty(window, AppModelId, string.IsNullOrEmpty(original) ? null : original);
-        SetWindowProperty(window, RelaunchIcon, null);
-        SetWindowProperty(window, RelaunchCommand, null);
-        SetWindowProperty(window, RelaunchName, null);
+        static string? Set(string? text) => string.IsNullOrEmpty(text) ? null : text;
+        SetWindowProperty(window, AppModelId, null);
+        SetWindowProperty(window, RelaunchIcon, Set(was?.Icon));
+        SetWindowProperty(window, RelaunchCommand, Set(was?.Command));
+        SetWindowProperty(window, RelaunchName, Set(was?.Name));
+        SetWindowProperty(window, AppModelId, Set(was?.Id));
     }
 
     internal static string? Identity(IntPtr window) => WindowProperty(window, AppModelId);
 
     private void Clear()
     {
-        // Includes windows themed by an earlier run that ended without tidying up.
-        foreach (var h in AppWindows())
+        // Includes windows themed by an earlier run that ended without tidying up, and ones since hidden.
+        foreach (var h in AppWindows().Union(_before.Keys.Where(IsWindow)).ToList())
         {
             try
             {
-                if (WindowProperty(h, AppModelId)?.StartsWith(Prefix, StringComparison.Ordinal) == true) Release(h, _done.GetValueOrDefault(h)?.Original);
+                if (WindowProperty(h, AppModelId)?.StartsWith(Prefix, StringComparison.Ordinal) != true) continue;
+                GetWindowThreadProcessId(h, out var process);
+                Release(h, _before.GetValueOrDefault(h) is { } was && was.Process == process ? was : null);
             }
             catch (Exception e) { Log.Write($"running icons: restore: {e.GetType().Name} {e.HResult:X8}"); }
         }
+        _before.Clear();
+        File.Delete(Notes(_folder));
         _done.Clear();
         _refused.Clear();
         _left.Clear();

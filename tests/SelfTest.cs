@@ -391,6 +391,7 @@ internal static class SelfTest
                 foreach (var f in pinFolder) File.Copy(f, Path.Combine(copies, Path.GetFileName(f)));
                 var originals = Directory.GetFiles(copies).ToDictionary(f => f, File.ReadAllBytes);
                 var targets = originals.Keys.ToDictionary(f => f, f => Native.ReadLink(f).Target);
+                var looks = originals.Keys.ToDictionary(f => f, f => (Native.ReadLink(f), Native.IconOf(f)));
                 var real = Match.TaskbarFolder;
                 Match.TaskbarFolder = copies;
                 Check(originals.Count == pinFolder.Count, "the taskbar rehearsal has pins to work on");
@@ -398,7 +399,7 @@ internal static class SelfTest
                 var changed = originals.Keys.Count(f => Native.ReadLink(f).Icon.StartsWith(store, StringComparison.OrdinalIgnoreCase));
                 Check(changed > 0 && originals.Keys.All(f => Native.ReadLink(f).Target == targets[f]), $"taskbar pins get themed icons and keep their target ({changed} of {originals.Count})");
                 Match.RestoreTaskbar(store);
-                Check(originals.All(o => File.ReadAllBytes(o.Key).SequenceEqual(o.Value)), "restore puts every pin back byte for byte");
+                Check(looks.All(o => (Native.ReadLink(o.Key), Native.IconOf(o.Key)) == o.Value), "restore puts every pin's icon back and leaves the rest alone");
                 Match.TaskbarFolder = real;
                 lines.Add($"INFO desktop icon switch found: {Match.DesktopView() != IntPtr.Zero}, wallpaper readable: {File.Exists(Wallpaper.Current())}");
 
@@ -426,7 +427,7 @@ internal static class SelfTest
                 Directory.CreateDirectory(again);
                 foreach (var f in pinFolder) File.Copy(f, Path.Combine(again, Path.GetFileName(f)));
                 var firstPin = Path.Combine(again, Path.GetFileName(pinFolder[0]));
-                var bytes = File.ReadAllBytes(firstPin);
+                var original = (Native.ReadLink(firstPin), Native.IconOf(firstPin));
                 Match.TaskbarFolder = again;
                 Match.ThemeTaskbar(board, oldStore);
                 Directory.Delete(Path.Combine(newStore, "taskbar-original"), true);
@@ -435,7 +436,7 @@ internal static class SelfTest
                 Match.ThemeTaskbar(board, newStore);
                 Check(Native.ReadLink(firstPin).Icon.StartsWith(newStore, StringComparison.OrdinalIgnoreCase), "themed pins follow the data folder");
                 Match.RestoreTaskbar(newStore);
-                Check(File.ReadAllBytes(firstPin).SequenceEqual(bytes), "and still restore byte for byte");
+                Check((Native.ReadLink(firstPin), Native.IconOf(firstPin)) == original, "and still restore");
                 Match.TaskbarFolder = real;
 
                 // pages
@@ -447,7 +448,8 @@ internal static class SelfTest
                 Check(board.Pages == 1, "one page to begin with");
                 window.MoveToPage(two, 1);
                 Check(board.Pages == 2 && board.Page == 1 && two.Page == 1, "a tile can be sent to a new page");
-                Check(board.Free(one, two.X, two.Y, 1, 1) is var _ && board.Free(two, one.X, one.Y, 1, 1), "tiles on different pages do not collide");
+                two.X = one.X; two.Y = one.Y;
+                Check(board.Free(one, one.X, one.Y, 1, 1) && board.Free(two, two.X, two.Y, 1, 1), "tiles on different pages do not collide");
                 window.GoTo(0);
                 window.GoTo(7);
                 Check(board.Page == 1, "turning past the last page stays on it");
@@ -487,6 +489,45 @@ internal static class SelfTest
                 Check(board.Pages > 1 && board.Tiles.All(t => t.X < board.Columns && t.Y < board.Rows && board.Free(t, t.X, t.Y, 1, 1)), "a much smaller screen spills onto more pages");
                 window.Reflow(area);
                 Check(board.Tiles.Select(t => (t.X, t.Y, t.Page)).SequenceEqual(places), "and everything returns afterwards");
+
+                // turning the page, or losing the tile, in the middle of a drag
+                board.Tiles.Clear();
+                board.Page = 0;
+                var grabbed = board.Put(new Tile { Apps = { shortcuts[0] } }, 0, 0);
+                var under = board.Put(new Tile { Apps = { shortcuts[1] } }, 3, 0);
+                board.Put(new Tile { Page = 1, Apps = { shortcuts[2] } }, 0, 0);
+                window.Rebuild();
+                window.Press(grabbed, BoardWindow.Centre(grabbed), null);
+                window.Move(BoardWindow.Centre(under));
+                window.GoTo(1);
+                window.Move(new Point(600, 400));
+                window.Release(new Point(600, 400));
+                Check(grabbed.Page == 0 && (grabbed.X, grabbed.Y) == (0, 0) && under.Apps.Count == 1 && board.Tiles.Count == 3, "turning the page mid-drag lets go without moving or merging anything");
+                window.GoTo(0);
+                window.Press(grabbed, BoardWindow.Centre(grabbed), null);
+                window.Move(new Point(600, 400));
+                board.Tiles.Remove(grabbed);
+                window.Rebuild();
+                window.Move(new Point(620, 420));
+                window.Release(new Point(620, 420));
+                Check(!board.Tiles.Contains(grabbed) && board.Tiles.Count == 2, "a tile that disappears mid-drag stays gone");
+
+                var crowded = new Board { Columns = 1, Rows = 1 };
+                for (var i = 0; i < Board.MostPages - 1; i++) crowded.Put(new Tile { Page = i + 1, Apps = { shortcuts[0] } }, 0, 0);
+                var last = crowded.Put(new Tile { Page = Board.MostPages - 1, Apps = { shortcuts[0] } }, 0, 0);
+                var extra = crowded.Put(new Tile { W = 6, H = 5, Apps = { shortcuts[0] } }, 0, 0);
+                Check(last.Page == 0 && extra is { W: 1, H: 1 } && crowded.Tiles.All(t => t.Page < Board.MostPages), "with the last page full a tile goes where it can be reached");
+
+                board.Tiles.Clear();
+                board.Page = 0;
+                var big = board.Put(new Tile { Kind = "clock", W = 4, H = 4 }, 0, 0);
+                window.Rebuild();
+                window.Reflow(small2);
+                var shrunk = big.W <= board.Columns && big.H <= board.Rows && (big.W < 4 || big.H < 4);
+                window.Reflow(area);
+                Check(shrunk && big is { W: 4, H: 4, Home: null }, "a widget too big for a small screen shrinks to it, and grows back");
+
+                await SystemTests.Run(Check, output, shortcuts);
 
                 // search
                 Check(Ranker.Score("py", "PyCharm") > Ranker.Score("py", "Spyder") && Ranker.Score("charm", "PyCharm") > 0, "a beginning beats a middle, and words inside names count");

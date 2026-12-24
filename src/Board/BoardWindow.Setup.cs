@@ -47,6 +47,7 @@ internal sealed partial class BoardWindow
         pause.Tick += async (_, _) =>
         {
             pause.Stop();
+            if (!search.IsLoaded) return; // the picker was closed while we waited
             var mine = ++asked;
             if (search.Text.Trim().Length < 2) { results.Children.Clear(); return; }
             var (text, failed) = await Feed.Read(Widgets.PlaceAddress(search.Text), TimeSpan.FromHours(1));
@@ -71,7 +72,7 @@ internal sealed partial class BoardWindow
         body.Children.Add(search);
         body.Children.Add(results);
         body.Children.Add(units);
-        body.Children.Add(Note("Type a city. Only the city you pick is sent to Open-Meteo.com, which provides the forecast."));
+        body.Children.Add(Note("What you type is sent to Open-Meteo.com to find the city, and the city you pick to get its forecast."));
         return ("Weather for", body, null);
     });
 
