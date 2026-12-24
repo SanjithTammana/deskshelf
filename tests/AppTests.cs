@@ -1,0 +1,168 @@
+using System.Globalization;
+
+namespace DeskShelf;
+
+/// <summary>Made-up files of other programs, for the tests and the demo pictures.</summary>
+internal static class FakeApps
+{
+    /// <summary>Points every reader at folders under root, so nothing of the person's own is read.</summary>
+    public static void Make(string root, DateTime now)
+    {
+        if (Directory.Exists(root)) Directory.Delete(root, true);
+        AppSources.Home = Path.Combine(root, "home");
+        AppSources.Roaming = Path.Combine(root, "roaming");
+        string Stamp(DateTime t) => t.ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ss.fffZ", CultureInfo.InvariantCulture);
+        string Reply(string id, DateTime at, long input, long output, string cwd) =>
+            $"{{\"cwd\":{System.Text.Json.JsonSerializer.Serialize(cwd)},\"timestamp\":\"{Stamp(at)}\",\"message\":{{\"id\":\"{id}\",\"usage\":{{\"input_tokens\":{input},\"output_tokens\":{output},\"cache_creation_input_tokens\":1000,\"cache_read_input_tokens\":999999}}}}}}\n";
+
+        foreach (var (name, minutes, input) in new[] { ("weather-app", 0, 800_000L), ("notes-site", 40, 350_000L), ("game-jam", 190, 90_000L) })
+        {
+            var folder = Directory.CreateDirectory(Path.Combine(AppSources.ClaudeFolder, "C--code-" + name)).FullName;
+            var file = Path.Combine(folder, "session.jsonl");
+            var when = now.AddMinutes(-minutes) < now.Date ? now : now.AddMinutes(-minutes);
+            File.WriteAllText(file, Reply(name + "-1", when, input, 2000, @"C:\code\" + name));
+            File.SetLastWriteTime(file, when);
+        }
+
+        var sessions = Directory.CreateDirectory(Path.Combine(AppSources.CodexFolder, "2026", "01", "01")).FullName;
+        var reset = DateTimeOffset.Now.AddHours(3).ToUnixTimeSeconds();
+        var week = DateTimeOffset.Now.AddDays(4).ToUnixTimeSeconds();
+        File.WriteAllText(Path.Combine(sessions, "rollout-2026-01-01T00-00-00-a.jsonl"),
+            $"{{\"payload\":{{\"type\":\"token_count\",\"rate_limits\":{{\"primary\":{{\"used_percent\":46.0,\"window_minutes\":300,\"resets_at\":{reset}}},\"secondary\":{{\"used_percent\":88.0,\"window_minutes\":10080,\"resets_at\":{week}}}}}}}}}\n");
+
+        var options = Directory.CreateDirectory(Path.Combine(AppSources.JetBrainsFolder, "PyCharm2026.1", "options")).FullName;
+        var entries = "";
+        var i = 0;
+        foreach (var name in new[] { "weather-app", "notes-site", "game-jam", "old-homework" })
+        {
+            Directory.CreateDirectory(Path.Combine(AppSources.Home, "code", name));
+            entries += $"<entry key=\"$USER_HOME$/code/{name}\"><value><RecentProjectMetaInfo><option name=\"activationTimestamp\" value=\"{DateTimeOffset.Now.AddHours(-++i).ToUnixTimeMilliseconds()}\" /></RecentProjectMetaInfo></value></entry>";
+        }
+        entries += "<entry key=\"$USER_HOME$/code/deleted-long-ago\"><value><RecentProjectMetaInfo /></value></entry>";
+        File.WriteAllText(Path.Combine(options, "recentProjects.xml"), $"<application><component name=\"RecentProjectsManager\"><option name=\"additionalInfo\"><map>{entries}</map></option></component></application>");
+    }
+
+    public static void Feed(string name, string json)
+    {
+        Directory.CreateDirectory(WidgetFile.Folder);
+        File.WriteAllText(Path.Combine(WidgetFile.Folder, name), json);
+    }
+}
+
+internal static class AppTests
+{
+    public static void Run(Action<bool, string> check, string output)
+    {
+        var now = DateTime.Now;
+        var root = Path.Combine(output, "apps");
+        FakeApps.Make(root, now);
+
+        var reader = new ClaudeReader();
+        var today = reader.Read(AppSources.ClaudeFolder, now);
+        check(today.Tokens == 1_240_000 + 3 * 3000 && today.Output == 6000, $"Claude's tokens today are added up, without cache reads ({today.Tokens})");
+        check(today.Sessions.Count == 3 && today.Sessions[0] is { Project: "weather-app", Busy: true }, "sessions are listed by project, newest first");
+
+        var file = Path.Combine(AppSources.ClaudeFolder, "C--code-weather-app", "session.jsonl");
+        var again = File.ReadAllText(file);
+        File.AppendAllText(file, again); // the same reply written again
+        File.AppendAllText(file, again.Replace("weather-app-1", "weather-app-2")[..40]); // and half a line, still being written
+        check(reader.Read(AppSources.ClaudeFolder, now).Tokens == today.Tokens, "a reply counts once, and an unfinished line waits");
+        File.AppendAllText(file, again.Replace("weather-app-1", "weather-app-2")[40..]);
+        check(reader.Read(AppSources.ClaudeFolder, now).Tokens == today.Tokens + 803_000, "what is added later is counted when it is complete");
+        check(reader.Read(AppSources.ClaudeFolder, now.AddDays(1)).Tokens == 0, "a new day starts from nothing");
+        File.AppendAllText(file, "not json \"usage\"\n{\"usage\":1}\n{\"message\":{\"usage\":\"x\"},\"usage\":[]}\n");
+        check(new ClaudeReader().Read(AppSources.ClaudeFolder, now).Tokens > 0, "damaged lines are passed over");
+
+        var codex = CodexReader.Read(AppSources.CodexFolder, now)!;
+        check(codex.First is { Used: 46 } && codex.First.Window.TotalHours == 5 && codex.Second is { Used: 88 }, "Codex's limits are read from its latest session");
+        check(CodexReader.Read(AppSources.CodexFolder, now.AddHours(4))!.First is { Used: 0 }, "a limit whose window has passed reads as empty");
+        check(CodexReader.Read(Path.Combine(root, "none"), now) is null, "no Codex, no figures");
+
+        var projects = JetBrainsReader.Read(AppSources.JetBrainsFolder, AppSources.Home);
+        check(projects.Select(p => p.Name).SequenceEqual(new[] { "weather-app", "notes-site", "game-jam", "old-homework" }) && projects[0].Product == "PyCharm",
+            "recent JetBrains projects are listed newest first, without deleted ones");
+        File.WriteAllText(Path.Combine(AppSources.JetBrainsFolder, "PyCharm2026.1", "options", "recentProjects.xml"), "<application><unclosed>");
+        check(JetBrainsReader.Read(AppSources.JetBrainsFolder, AppSources.Home).Count == 0, "a damaged project list reads as empty");
+
+        FakeApps.Feed("build.json", """
+            { "title": "Build", "value": "passing", "link": "https://example.com/build",
+              "rows": [ { "label": "tests", "value": "182", "progress": 1.4 } ],
+              "timeline": [ { "date": "2000-01-01T00:00:00Z", "caption": "last run" }, { "date": "2999-01-01T00:00:00Z", "value": "from the future" } ] }
+            """);
+        var feed = WidgetFile.Read("build.json", now)!;
+        check(feed is { Title: "Build", Value: "passing", Caption: "last run" } && feed.Rows.Single().Progress == 1 && feed.Link == "https://example.com/build",
+            "a widget file is drawn from the entry whose time has come");
+        FakeApps.Feed("bad.json", "{ \"title\": \"x\", \"link\": \"file:///C:/Windows/System32/calc.exe\", \"value\": \"" + new string('v', 500) + "\" }");
+        var bad = WidgetFile.Read("bad.json", now)!;
+        check(bad.Link is null && bad.Value.Length <= WidgetFile.MostText + 1, "a widget file can open only web addresses, and long text is cut");
+        FakeApps.Feed("huge.json", "{\"title\":\"" + new string('a', WidgetFile.MostBytes) + "\"}");
+        FakeApps.Feed("broken.json", "{ nope");
+        check(WidgetFile.Read("huge.json", now) is null && WidgetFile.Read("broken.json", now) is null && WidgetFile.Read("missing.json", now) is null
+            && WidgetFile.Read(@"..\..\data\board.json", now) is null, "oversized, broken or outside files are refused");
+
+        check(AppContent.Short(950) == "950" && AppContent.Short(12_400) == "12k" && AppContent.Short(1_240_000) == 1.24.ToString("0.0") + "M", "big numbers are shortened");
+
+        // ---- one widget for any app ----
+        var (realWindows, realRecent) = (AppProbe.Windows, AppProbe.Recent);
+        var editor = Path.Combine(root, "Editor.exe");
+        var recent = Path.Combine(root, "notes.txt");
+        var opened = new List<OpenWindow> { new((IntPtr)11, "draft.txt - Editor", editor, null), new((IntPtr)12, "other", @"C:\other.exe", null), new((IntPtr)13, "Chat", null, "Claude_abc!Claude") };
+        AppProbe.Windows = () => opened;
+        AppProbe.Recent = (id, most) => id == editor ? new() { new("notes.txt", recent), new("draft.txt", recent) } : new();
+
+        var any = AppContent.Of(new AppRef(editor, "Editor", editor, editor), now);
+        check(any is { Title: "Editor", Value: "1" } && any.Rows.Select(r => r.Label).SequenceEqual(new[] { "draft.txt - Editor", "notes.txt" })
+            && any.Rows[0] is { Live: true, Tap.Window: 11 } && any.Rows[1].Tap is { } tap && tap.Open == recent && tap.With == editor,
+            "any app shows its open windows, then what it had open lately");
+        var shut = AppContent.Of(new AppRef(@"C:\tools\Closed.exe", "Closed", null, @"C:\tools\Closed.exe"), now);
+        check(shut is { Value: "", Caption: "not open" } && shut.Tap?.App == @"C:\tools\Closed.exe", "a closed app's widget starts it");
+        check(AppProbe.Owns(new AppRef("x", "Claude", "Claude_abc!Claude", null), opened[2]) && !AppProbe.Owns(new AppRef("x", "Claude", "Claude_abc!Claude", null), opened[0]),
+            "windows of a Store app are told apart by its identity");
+
+        var claude = AppContent.Of(new AppRef("c", "Claude", "Claude_abc!Claude", null), now);
+        check(claude.Caption.StartsWith("tokens today") && claude.Rows.Count == 3 && claude.Rows[0].Live, "Claude's widget adds today's tokens and sessions");
+        var chat = AppContent.Of(new AppRef("o", "ChatGPT", "OpenAI.Codex_abc!App", null), now);
+        check(chat.Value == "46%" && chat.Rows.Count == 2 && chat.Rows[1].Progress is > 0.87 and < 0.89, "Codex's widget shows how much of each limit is used");
+        var ide = new AppRef("p", "PyCharm 2026.1", "p", Path.Combine(root, "pycharm64.exe"));
+        opened.Add(new((IntPtr)14, "notes-site – main.py", ide.Exe, null));
+        File.WriteAllText(Path.Combine(AppSources.JetBrainsFolder, "PyCharm2026.1", "options", "recentProjects.xml"),
+            "<application><component><option name=\"additionalInfo\"><map>"
+            + "<entry key=\"$USER_HOME$/code/weather-app\"><value><RecentProjectMetaInfo><option name=\"activationTimestamp\" value=\"2000000\"/></RecentProjectMetaInfo></value></entry>"
+            + "<entry key=\"$USER_HOME$/code/notes-site\"><value><RecentProjectMetaInfo><option name=\"activationTimestamp\" value=\"1000000\"/></RecentProjectMetaInfo></value></entry>"
+            + "</map></option></component></application>");
+        var pycharm = AppContent.Of(ide, now);
+        check(pycharm.Rows.Select(r => r.Label).SequenceEqual(new[] { "notes-site", "weather-app" }) && pycharm.Rows[0] is { Live: true, Tap.Window: 14 }
+            && pycharm.Rows[1].Tap?.With == ide.Exe, "a JetBrains widget lists projects, the open one first");
+
+        FakeApps.Feed("build.json", "{ \"title\": \"Build\", \"value\": \"passing\", \"link\": \"https://example.com\" }");
+        check(AppContent.FromFile("build.json", now) is { Title: "Build", Value: "passing" } made && made.Tap?.Open == "https://example.com/",
+            "a widget file becomes the same kind of widget");
+        check(AppProbe.ExeOf("Chrome") is null && AppProbe.ExeOf(@"{6D809377-6AF0-444B-8957-A3773F02200E}\App\a.exe")?.EndsWith(@"\App\a.exe") == true,
+            "Start's folder ids are turned into file paths");
+
+        // every size draws, with and without data, and the gallery offers apps already on the screen
+        var window = new BoardWindow(new Board { Tiles = { new Tile { Apps = { editor } } } }, Path.Combine(output, "apps.json")) { Simulating = true };
+        File.WriteAllText(editor, "");
+        window.Show();
+        var drawn = 0;
+        foreach (var (w, h) in Widgets.Find("app")!.Sizes)
+        {
+            foreach (var tile in new[] { new Tile { Kind = "app", W = w, H = h, Options = { ["app"] = editor } }, new Tile { Kind = "feed", W = w, H = h, Options = { ["file"] = "build.json" } } })
+            {
+                Widgets.Build(tile, () => { }).Measure(new System.Windows.Size(400, 400));
+                drawn++;
+            }
+        }
+        check(window.OfferedApps(8).Contains(editor), "apps on the screen are offered in the gallery");
+        window.ShowGallery();
+        check(drawn == 12 && window.PanelBounds.Width > 0, $"the gallery and every app widget size draw ({drawn})");
+        window.CloseOverlay();
+        var before = window.Board.Tiles.Count;
+        window.AddAppWidget(editor, null);
+        check(window.Board.Tiles.Count == before + 1 && window.Board.Tiles.Last() is { Kind: "app", W: 2, H: 2 }, "an app's widget is added from its icon");
+        window.Retire();
+        (AppProbe.Windows, AppProbe.Recent) = (realWindows, realRecent);
+        check(AppProbe.Aside(() => AppProbe.Recent("Microsoft.Windows.Explorer", 5)).GetAwaiter().GetResult().Count <= 5 && AppProbe.Windows().All(w => w.Handle != IntPtr.Zero),
+            "Windows' own lists of recent items and open windows can be read");
+    }
+}

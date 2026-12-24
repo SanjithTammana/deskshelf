@@ -13,6 +13,8 @@ internal static partial class Widgets
 {
     public sealed record Kind(string Id, string Title, (int W, int H)[] Sizes, int Default);
 
+    private static readonly (int W, int H)[] AppSizes = { (1, 1), (2, 1), (2, 2), (3, 2), (3, 3), (4, 4) };
+
     public static readonly Kind[] All =
     {
         new("clock", "Clock", new[] { (1, 1), (2, 1), (2, 2), (4, 2) }, 1),
@@ -23,7 +25,10 @@ internal static partial class Widgets
         new("notes", "Notes", new[] { (2, 1), (2, 2), (3, 3), (4, 3) }, 1),
         new("media", "Now playing", new[] { (2, 1), (3, 1), (4, 1), (2, 2) }, 1),
         new("weather", "Weather", new[] { (1, 1), (2, 1), (2, 2), (4, 2) }, 2),
-        new("agenda", "Agenda", new[] { (2, 1), (2, 2), (3, 3), (4, 2) }, 1)
+        new("agenda", "Agenda", new[] { (2, 1), (2, 2), (3, 3), (4, 2) }, 1),
+        // One for any program on the computer, and one for any program that writes a widget file.
+        new("app", "App", AppSizes, 2),
+        new("feed", "Widget file", AppSizes, 2)
     };
 
     public static Kind? Find(string id) => All.FirstOrDefault(k => k.Id == id);
@@ -41,6 +46,8 @@ internal static partial class Widgets
         "media" => Media(),
         "weather" => Weather(t, setUp),
         "agenda" => Agenda(t, setUp),
+        "app" => AppWidget(t),
+        "feed" => FeedWidget(t),
         _ => new Grid()
     };
 

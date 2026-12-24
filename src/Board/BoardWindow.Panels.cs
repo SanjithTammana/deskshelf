@@ -175,36 +175,80 @@ internal sealed partial class BoardWindow
 
     public void ShowGallery() => Sheet(() =>
     {
-        var cards = new WrapPanel { Width = 4 * 208 };
-        foreach (var kind in Widgets.All)
+        var apps = new WrapPanel { Width = 4 * 208 };
+        foreach (var path in OfferedApps(8)) Card(apps, "app", Board.Stem(path), new() { ["app"] = path });
+        foreach (var file in WidgetFile.Names())
+            Card(apps, "feed", WidgetFile.Read(file, DateTime.Now)?.Title ?? Path.GetFileNameWithoutExtension(file), new() { ["file"] = file });
+
+        var own = new WrapPanel { Width = 4 * 208 };
+        foreach (var kind in Widgets.All.Where(k => k.Id is not ("app" or "feed"))) Card(own, kind.Id, kind.Title, new());
+
+        var other = Look.Button("Widget for another app…", () => ShowApps(AddAppWidget, "Choose an app"));
+        (other.HorizontalAlignment, other.Margin) = (HorizontalAlignment.Left, new Thickness(0, 0, 0, 18));
+
+        var body = new StackPanel();
+        void Section(string title, FrameworkElement content)
         {
-            var (w, h) = kind.Sizes[kind.Default];
-            var sample = Look.Panel();
-            (sample.Width, sample.Height, sample.Background) = (Size(w), Size(h), Look.Surface);
-            var widget = Widgets.Build(new Tile { Kind = kind.Id, W = w, H = h }, () => { });
-            widget.IsHitTestVisible = false;
-            sample.Child = widget;
-            var sizes = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center };
-            foreach (var (sw, sh) in kind.Sizes)
-            {
-                var chip = Look.Button($"{sw}×{sh}", () => AddWidget(kind.Id, sw, sh), radius: 9);
-                (chip.Padding, chip.Margin) = (new Thickness(7, 3, 7, 3), new Thickness(2, 0, 2, 0));
-                sizes.Children.Add(chip);
-            }
-            var card = new StackPanel { Width = 208, Margin = new Thickness(0, 0, 0, 16) };
-            card.Children.Add(new Viewbox { Width = 190, Height = 120, Child = sample, StretchDirection = StretchDirection.DownOnly });
-            var name = Look.Label(kind.Title, 10);
-            (name.MaxWidth, name.Margin) = (200, new Thickness(0, 7, 0, 6));
-            card.Children.Add(name);
-            card.Children.Add(sizes);
-            cards.Children.Add(card);
+            var label = Look.Label(title, 10);
+            (label.Foreground, label.Margin) = (Look.Dim, new Thickness(2, 0, 0, 8));
+            body.Children.Add(label);
+            body.Children.Add(content);
         }
-        return ("Add a widget", cards, null);
+        Section("Your apps", apps);
+        body.Children.Add(other);
+        Section("On your desktop", own);
+        return ("Add a widget", body, null);
     });
 
-    public void AddWidget(string kind, int w, int h)
+    private void Card(Panel cards, string id, string title, Dictionary<string, string> options)
     {
-        var tile = new Tile { Kind = kind, W = w, H = h, Page = Board.Page };
+        var kind = Widgets.Find(id)!;
+        var (w, h) = kind.Sizes[kind.Default];
+        var sample = Look.Panel();
+        (sample.Width, sample.Height, sample.Background) = (Size(w), Size(h), Look.Surface);
+        var widget = Widgets.Build(new Tile { Kind = id, W = w, H = h, Options = new(options) }, () => { });
+        widget.IsHitTestVisible = false;
+        sample.Child = widget;
+        var sizes = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Center };
+        foreach (var (sw, sh) in kind.Sizes)
+        {
+            var chip = Look.Button($"{sw}×{sh}", () => AddWidget(id, sw, sh, options), radius: 9);
+            (chip.Padding, chip.Margin) = (new Thickness(5, 3, 5, 3), new Thickness(1, 0, 1, 2));
+            sizes.Children.Add(chip);
+        }
+        var card = new StackPanel { Width = 208, Margin = new Thickness(0, 0, 0, 16) };
+        card.Children.Add(new Viewbox { Width = 190, Height = 120, Child = sample, StretchDirection = StretchDirection.DownOnly });
+        var name = Look.Label(title, 10);
+        (name.MaxWidth, name.Margin, name.HorizontalAlignment) = (200, new Thickness(0, 7, 0, 6), HorizontalAlignment.Center);
+        card.Children.Add(name);
+        card.Children.Add(sizes);
+        cards.Children.Add(card);
+    }
+
+    // The apps offered without asking: those with more to show, then the ones already on a screen.
+    internal List<string> OfferedApps(int most)
+    {
+        var installed = Apps.Latest ?? new();
+        var extra = installed.Where(a => AppContent.HasExtra(new AppRef(Board.StorePrefix + a.Id, a.Name, a.Id, AppProbe.ExeOf(a.Id))))
+            .OrderBy(a => a.Name, StringComparer.CurrentCultureIgnoreCase).Select(a => (Path: Board.StorePrefix + a.Id, a.Name)).ToList();
+        foreach (var (path, name) in extra) Board.Names.TryAdd(path, name);
+        var mine = Board.Root.AllTiles.SelectMany(t => t.Apps).Where(Board.Exists);
+        var found = new List<string>();
+        var names = new HashSet<string>(StringComparer.CurrentCultureIgnoreCase);
+        foreach (var path in extra.Select(e => e.Path).Concat(mine))
+            if (found.Count < most && names.Add(Board.Stem(path))) found.Add(path);
+        return found;
+    }
+
+    public void AddAppWidget(string path, string? name)
+    {
+        if (name is not null) Board.Names[path] = name;
+        AddWidget("app", 2, 2, new() { ["app"] = path });
+    }
+
+    public void AddWidget(string kind, int w, int h, Dictionary<string, string>? options = null)
+    {
+        var tile = new Tile { Kind = kind, W = w, H = h, Page = Board.Page, Options = new(options ?? new()) };
         if (Board.Nearest(tile, (Board.Columns - w) / 2.0, 0) is null) { CloseOverlay(); Notify("No room for that size on this page. Add a page, or shrink something."); return; }
         CloseOverlay();
         Board.Put(tile, (Board.Columns - w) / 2.0, 0);
@@ -214,7 +258,9 @@ internal sealed partial class BoardWindow
 
     // ---- app picker ----
 
-    public void ShowApps() => Sheet(() =>
+    public void ShowApps() => ShowApps(AddApp, "Add an app");
+
+    private void ShowApps(Action<string, string?> pick, string title) => Sheet(() =>
     {
         var all = (Apps.Latest ?? Apps.Installed()).OrderBy(a => a.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
         var search = new TextBox
@@ -245,7 +291,7 @@ internal sealed partial class BoardWindow
                     pictures[id] = picture;
                     line.Children.Add(picture);
                     line.Children.Add(Look.Text(name, 11));
-                    var button = Look.Button(line, () => AddApp(Board.StorePrefix + id, name));
+                    var button = Look.Button(line, () => pick(Board.StorePrefix + id, name));
                     (button.BorderThickness, button.HorizontalContentAlignment) = (new Thickness(0), HorizontalAlignment.Left);
                     results.Children.Add(button);
                 }
@@ -282,12 +328,12 @@ internal sealed partial class BoardWindow
         browse.Children.Add(Look.Button("Browse for a program or file…", () =>
         {
             var dialog = new Microsoft.Win32.OpenFileDialog { Title = "Add to DeskShelf", DereferenceLinks = false };
-            if (dialog.ShowDialog(this) == true) AddApp(dialog.FileName, null);
+            if (dialog.ShowDialog(this) == true) pick(dialog.FileName, null);
         }));
         var folder = Look.Button("Add a folder…", () =>
         {
             var dialog = new Microsoft.Win32.OpenFolderDialog { Title = "Add to DeskShelf" };
-            if (dialog.ShowDialog(this) == true) AddApp(dialog.FolderName, null);
+            if (dialog.ShowDialog(this) == true) pick(dialog.FolderName, null);
         });
         folder.Margin = new Thickness(8, 0, 0, 0);
         browse.Children.Add(folder);
@@ -299,7 +345,7 @@ internal sealed partial class BoardWindow
         var hint = Look.Text("You can also drag a file or folder from Explorer onto the desktop.", 9.5, Look.Dim);
         hint.Margin = new Thickness(0, 10, 0, 0);
         body.Children.Add(hint);
-        return ("Add an app", body, null);
+        return (title, body, null);
     });
 
     private void AddApp(string path, string? name)

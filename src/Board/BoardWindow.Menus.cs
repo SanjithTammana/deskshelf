@@ -84,6 +84,7 @@ internal sealed partial class BoardWindow
                     Item("Open file location", () => Reveal(one));
                 }
                 Item($"Pin {name} to taskbar", () => PinRequested?.Invoke(PinTarget.App(one)));
+                Item($"Add {name} widget", () => AddAppWidget(one, null));
                 if (t.Apps.Count > 1) Item("Move out of group", () => { Board.Take(t, one); Board.Put(new Tile { Apps = { one }, Page = t.Page }, t.X, t.Y + t.H); Rebuild(); Changed(); });
                 Item("Remove from screen", () => { Board.Take(t, one); Rebuild(); Changed(); });
             }
