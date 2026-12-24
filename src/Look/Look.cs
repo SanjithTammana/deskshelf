@@ -50,7 +50,7 @@ internal static class Look
         Edge = Solid(InkColor, theme.IsLight ? 0.22 : 0.16);
         Strong = Solid(InkColor, 0.75);
         Hover = Solid(InkColor, 0.12);
-        Dim = Solid(InkColor, 0.55);
+        Dim = Solid(InkColor, theme.IsLight ? 0.8 : 0.55); // pale inks wash out on pale tiles
         Faint = Solid(InkColor, 0.18);
         Red = Solid(Theme.Parse(theme.Accent));
     }
