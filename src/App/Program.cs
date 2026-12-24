@@ -1,0 +1,299 @@
+using System.Diagnostics;
+using System.IO.Pipes;
+using System.Windows;
+using System.Windows.Threading;
+using static DeskShelf.Native;
+
+namespace DeskShelf;
+
+internal static class Program
+{
+    private const string Channel = "DeskShelf"; // the pipe a second launch speaks through
+    private static readonly List<FileSystemWatcher> Watchers = new();
+
+    [STAThread]
+    private static void Main(string[] args)
+    {
+        var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+        app.DispatcherUnhandledException += (_, e) => { Log.Write("unhandled: " + e.Exception); e.Handled = true; };
+        // Widgets are built before app.Run; without this their async updates come back on the wrong thread and crash.
+        SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(app.Dispatcher));
+
+#if SELFTEST
+        if (args is ["--selftest", var results]) { SelfTest.Run(app, results); return; }
+        if (args is ["--demo", var pictures]) { Demo.Run(app, pictures); return; }
+#endif
+        switch (args)
+        {
+            case ["--open", var path]:
+                Open(path);
+                return;
+            case ["--pin-helper", var id, var name]:
+                Look.Apply(Board.Load(Paths.State)?.Theme ?? new Theme());
+                PinHelper.Run(app, id, name);
+                return;
+            case ["--install"]:
+                Installer.Install();
+                return;
+            case ["--uninstall", .. var rest]:
+                Installer.Uninstall(quiet: rest.Contains("--quiet"));
+                return;
+            case ["--quit"]:
+                Send("quit");
+                return;
+        }
+
+        // Opened by hand from somewhere else (a download, say): offer to install or update.
+        if (args.Length == 0 && Installer.Offer()) return;
+
+        // "--group <id>" is what a pinned group runs. A plain second launch opens edit mode.
+        var group = args is ["--group", var tile] ? tile : null;
+        using var single = new Mutex(true, "DeskShelf.single", out var first);
+        if (!first)
+        {
+            if (!args.Contains("--startup")) Send(group ?? "edit");
+            return;
+        }
+        Start(app, group);
+    }
+
+    private static void Start(Application app, string? group)
+    {
+        Installer.Migrate(Pins.StartupTarget());
+        var board = Board.Load(Paths.State) ?? Board.Seed(Board.Shortcuts());
+        Board.Labels = board.Names;
+        Look.Apply(board.Theme);
+        board.Columns = int.MaxValue / 2; board.Rows = int.MaxValue / 2;
+        var window = new BoardWindow(board, Paths.State);
+        // If something does bring the app down, do not leave the desktop empty.
+        AppDomain.CurrentDomain.UnhandledException += (_, e) =>
+        {
+            Log.Write("crash: " + e.ExceptionObject);
+            Match.ShowDesktopIcons(window.Board.Match, true);
+        };
+        window.PinRequested = Pin;
+        window.MatchRequested = () => ApplyToWindows(window, Match.Apply);
+        window.RestoreRequested = () => ApplyToWindows(window, Match.Restore);
+        if (board.Route(Board.Shortcuts())) window.Rebuild();
+        Installer.Retarget();
+        board.Save(Paths.State);
+        window.Show();
+        Watch(window);
+        Listen(app, window);
+        FollowScreen(window);
+        var running = new RunningIcons();
+        running.Start(window);
+        app.Exit += (_, _) => running.Stop();
+        app.Exit += (_, _) =>
+        {
+            // With DeskShelf closed there would be nothing on the desktop, so give the icons back.
+            Match.ShowDesktopIcons(window.Board.Match, true);
+            window.Board.Save(Paths.State);
+        };
+
+        if (board.Match.Applied) ApplyToWindows(window, Match.Apply); // keep it that way after a restart or an update
+        else if (!board.Match.Offered)
+        {
+            board.Match.Offered = true;
+            board.Save(Paths.State);
+            window.ShowThemes();
+        }
+        if (group is not null) Handle(app, window, group);
+        if (!board.Hinted)
+        {
+            var search = window.SearchKey is { } key ? $" {key} searches from anywhere." : "";
+            window.Notify("Press and hold the desktop to edit. Right-click it for the menu." + search);
+            board.Hinted = true;
+            board.Save(Paths.State);
+        }
+        Log.Write($"started {Installer.Version}: {board.Tiles.Count} tiles on {board.Pages} page(s), grid {board.Columns}x{board.Rows}, search key {window.SearchKey ?? "none"}");
+        app.Run();
+    }
+
+    // Docking, a second monitor, new scaling or a moved taskbar: lay the board out again.
+    private static void FollowScreen(BoardWindow window)
+    {
+        var settle = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1.5) };
+        settle.Tick += (_, _) =>
+        {
+            settle.Stop();
+            var work = SystemParameters.WorkArea;
+            if (work.Width < 600 || work == new Rect(window.Left, window.Top, window.Width, window.Height)) return;
+            window.Reflow(work);
+            window.Board.Save(Paths.State);
+            if (window.Board.Match.Applied) ApplyToWindows(window, Match.Apply); // the wallpaper is drawn to size
+        };
+        void Changed() => window.Dispatcher.BeginInvoke(() => { settle.Stop(); settle.Start(); });
+        Microsoft.Win32.SystemEvents.DisplaySettingsChanged += (_, _) => Changed();
+        Microsoft.Win32.SystemEvents.UserPreferenceChanged += (_, e) => { if (e.Category == Microsoft.Win32.UserPreferenceCategory.Desktop) Changed(); };
+    }
+
+    private static DispatcherTimer? _pending;
+    private static readonly object Matching = new();
+
+    // Wallpaper, registry and taskbar work runs on its own thread, once, after the clicking stops.
+    private static void ApplyToWindows(BoardWindow window, Action<Board, string> change)
+    {
+        _pending?.Stop();
+        _pending = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
+        _pending.Tick += (_, _) =>
+        {
+            _pending!.Stop();
+            if (window.Previewing) return; // Keep or Cancel asks again
+            var worker = new Thread(() =>
+            {
+                lock (Matching) change(window.Board, Paths.Data);
+                window.Dispatcher.BeginInvoke(() =>
+                {
+                    window.Board.Save(Paths.State);
+                    window.Rebuild();
+                });
+            }) { IsBackground = true };
+            worker.SetApartmentState(ApartmentState.STA);
+            worker.Start();
+        };
+        _pending.Start();
+    }
+
+    private static void Pin(PinTarget pin)
+    {
+        var link = Pins.Make(pin, Look.Theme.Recolor, Path.Combine(Paths.Data, "pins"), Pins.StartFolder);
+        var start = new ProcessStartInfo(Environment.ProcessPath!);
+        start.ArgumentList.Add("--pin-helper");
+        start.ArgumentList.Add(Pins.AumId(pin.Key));
+        start.ArgumentList.Add(Path.GetFileNameWithoutExtension(link));
+        using var helper = Process.Start(start);
+        if (helper is not null) AllowSetForegroundWindow(helper.Id); // Windows only prompts for the app in front
+    }
+
+    private static void Open(string path)
+    {
+        try { Process.Start(new ProcessStartInfo(path) { UseShellExecute = true }); }
+        catch (Exception e) { Log.Write($"launch failed: {e.GetType().Name} {e.HResult:X8}"); }
+    }
+
+    private static void Handle(Application app, BoardWindow window, string request)
+    {
+        if (request == "quit") { app.Shutdown(); return; }
+        if (request == "edit") { window.SetEditing(true); return; }
+        var tile = window.Board.Tiles.FirstOrDefault(t => t.Id == request);
+        if (tile is null) return;
+        var apps = tile.Apps.Where(Board.Exists).ToList();
+        if (apps.Count == 1) Open(apps[0]);
+        else if (apps.Count > 1) new Flyout(tile, Look.Theme.Recolor).Show();
+    }
+
+    // New desktop shortcuts, newly installed apps and newly pinned buttons are picked up as they appear.
+    private static void Watch(BoardWindow window)
+    {
+        var settle = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
+        settle.Tick += (_, _) =>
+        {
+            settle.Stop();
+            window.Board.Route(Board.Shortcuts());
+            Icons.Forget();
+            window.Rebuild();
+            window.Board.Save(Paths.State);
+        };
+        void Poke(string path)
+        {
+            if (Board.IsShortcut(path)) window.Dispatcher.BeginInvoke(() => { settle.Stop(); settle.Start(); });
+        }
+        foreach (var folder in new[] { Environment.SpecialFolder.DesktopDirectory, Environment.SpecialFolder.CommonDesktopDirectory })
+            if (WatcherOn(folder) is { } desktop)
+            {
+                desktop.Created += (_, e) => Poke(e.FullPath);
+                desktop.Deleted += (_, e) => Poke(e.FullPath);
+                desktop.Renamed += (_, e) => Poke(e.FullPath);
+                desktop.Changed += (_, e) => Poke(e.FullPath);
+            }
+
+        // Something newly pinned to the taskbar gets the theme's icon too.
+        if (Directory.Exists(Match.TaskbarFolder))
+        {
+            var pinned = new FileSystemWatcher(Match.TaskbarFolder, "*.lnk") { EnableRaisingEvents = true };
+            pinned.Created += (_, _) => window.Dispatcher.BeginInvoke(() => { if (window.Board.Match.Applied) ApplyToWindows(window, Match.Apply); });
+            Watchers.Add(pinned);
+        }
+
+        // Reading Start's app list costs half a second of processor, so read it when the menu changes;
+        // Store apps add no shortcut there, hence the slow round as well.
+        var startChanged = new AutoResetEvent(false);
+        void StartMenuChanged(string path) { if (!path.StartsWith(Pins.StartFolder, StringComparison.OrdinalIgnoreCase)) startChanged.Set(); }
+        foreach (var folder in new[] { Environment.SpecialFolder.Programs, Environment.SpecialFolder.CommonPrograms })
+            if (WatcherOn(folder) is { } menu)
+            {
+                menu.IncludeSubdirectories = true;
+                menu.Created += (_, e) => StartMenuChanged(e.FullPath);
+                menu.Deleted += (_, e) => StartMenuChanged(e.FullPath);
+                menu.Renamed += (_, e) => StartMenuChanged(e.FullPath);
+            }
+
+        var scanner = new Thread(() =>
+        {
+            while (true)
+            {
+                var installed = Apps.Installed();
+                window.Dispatcher.BeginInvoke(() =>
+                {
+                    if (!window.Board.Discover(installed)) return;
+                    window.Board.Save(Paths.State);
+                    window.Rebuild();
+                });
+                if (startChanged.WaitOne(TimeSpan.FromMinutes(3))) Thread.Sleep(5000); // let the installer finish
+            }
+        }) { IsBackground = true };
+        scanner.SetApartmentState(ApartmentState.STA);
+        scanner.Start();
+    }
+
+    // A folder can be missing or redirected somewhere that cannot be watched; that only loses live updates.
+    private static FileSystemWatcher? WatcherOn(Environment.SpecialFolder folder)
+    {
+        try
+        {
+            var watcher = new FileSystemWatcher(Environment.GetFolderPath(folder)) { EnableRaisingEvents = true };
+            Watchers.Add(watcher);
+            return watcher;
+        }
+        catch (Exception e) when (e is ArgumentException or IOException)
+        {
+            Log.Write($"cannot watch {folder}: {e.GetType().Name}");
+            return null;
+        }
+    }
+
+    private static void Listen(Application app, BoardWindow window) => _ = Task.Run(async () =>
+    {
+        while (true)
+        {
+            try
+            {
+                using var server = new NamedPipeServerStream(Channel, PipeDirection.In, 1, PipeTransmissionMode.Byte, PipeOptions.CurrentUserOnly);
+                await server.WaitForConnectionAsync();
+                using var reader = new StreamReader(server);
+                var request = await reader.ReadLineAsync();
+                if (request is not null) await window.Dispatcher.InvokeAsync(() => Handle(app, window, request));
+            }
+            catch (Exception e)
+            {
+                Log.Write("pipe: " + e.Message);
+                await Task.Delay(500);
+            }
+        }
+    });
+
+    // The click came to this new process, so it passes its right to take focus to the running one.
+    public static void Send(string request)
+    {
+        try
+        {
+            AllowSetForegroundWindow(-1);
+            using var client = new NamedPipeClientStream(".", Channel, PipeDirection.Out, PipeOptions.CurrentUserOnly);
+            client.Connect(2000);
+            using var writer = new StreamWriter(client);
+            writer.WriteLine(request);
+        }
+        catch (Exception e) when (e is TimeoutException or IOException or UnauthorizedAccessException) { Log.Write($"send: {e.GetType().Name}"); }
+    }
+}
