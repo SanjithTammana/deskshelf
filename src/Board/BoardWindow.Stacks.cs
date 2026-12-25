@@ -107,6 +107,7 @@ internal sealed partial class BoardWindow
             Choice("Hours", "hours", "24", "12", "24");
         }
         if (card.Kind == "custom" && !stacked) Item(menu, "Edit widget…", () => BuildWidget(card));
+        if (card.Kind == "custom") Item(menu, "Copy to share", () => ShareWidget(card));
         if (card.Kind == "weather") Item(menu, "Choose city…", () => ChooseCity(card));
         if (card.Kind == "agenda") Item(menu, "Calendar…", () => ChooseCalendar(card));
         if (card.Kind == "bluetooth") Item(menu, "Add or remove devices…", ShowDevices);

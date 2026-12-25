@@ -250,7 +250,7 @@ internal sealed partial class BoardWindow : Window
         _target = null;
         _carried = null;
         if (_tile is not null && (!Board.Tiles.Contains(_tile) || (!_pulling && _tile.Page != Board.Page))) Abandon();
-        foreach (var gone in _widgets.Keys.Where(t => !Board.Tiles.Contains(t)).ToList()) _widgets.Remove(gone);
+        foreach (var gone in _widgets.Keys.Where(t => !KeepsWidget(t)).ToList()) _widgets.Remove(gone);
         var typing = System.Windows.Input.Keyboard.FocusedElement as TextBox;
         _canvas.Children.Clear();
         _views.Clear();
@@ -260,6 +260,7 @@ internal sealed partial class BoardWindow : Window
         _ghost.BorderBrush = Look.Dim;
         _canvas.Children.Add(_ghost);
         foreach (var t in Board.Tiles.Where(t => t.Page == Board.Page)) Add(t);
+        PlaceRemoval();
         if (typing is not null && _canvas.IsAncestorOf(typing)) typing.Focus(); // redrawn around someone typing
         AddPageDots();
         if (Editing && !Previewing) AddToolbar();
@@ -314,6 +315,7 @@ internal sealed partial class BoardWindow : Window
         view.MouseEnter += (_, e) => Rest(t, e.GetPosition(_canvas));
         view.MouseMove += (_, e) => Rest(t, e.GetPosition(_canvas));
         view.MouseLeave += (_, _) => Away(t);
+        view.MouseWheel += (_, e) => StackWheel(t, e);
         view.MouseRightButtonUp += (_, e) => { Menu(t, AppUnder(e.OriginalSource)); e.Handled = true; };
         _views[t] = view;
         _canvas.Children.Add(view);
@@ -338,6 +340,7 @@ internal sealed partial class BoardWindow : Window
 
     private FrameworkElement Widget(Tile t)
     {
+        if (t.Kind == WidgetStack.Kind) return StackFace(t);
         // What is typed into a note is already in its box: it must not bring a new box mid-word.
         var key = (t.W, t.H, t.Kind + string.Join(";", t.Options.Where(o => !o.Key.StartsWith('_') && (t.Kind != "notes" || o.Key != "text")).Select(o => o.Key + "=" + o.Value)) + string.Join(";", t.Blocks ?? new()), Look.Theme);
         if (_widgets.TryGetValue(t, out var kept) && kept.Key == key)
@@ -416,7 +419,7 @@ internal sealed partial class BoardWindow : Window
 
         if (Editing)
         {
-            var remove = Look.Button("−", () => { Board.Tiles.Remove(t); Rebuild(); Changed(); }, filled: true, radius: 11);
+            var remove = Look.Button("−", () => RemoveTile(t), filled: true, radius: 11);
             (remove.Width, remove.Height, remove.Padding) = (22, 22, new Thickness(0, 0, 0, 2));
             (remove.HorizontalAlignment, remove.VerticalAlignment, remove.Margin) = (HorizontalAlignment.Left, VerticalAlignment.Top, new Thickness(-7, -7, 0, 0));
             grid.Children.Add(remove);
@@ -603,7 +606,8 @@ internal sealed partial class BoardWindow : Window
         {
             var w = Math.Clamp((int)Math.Round((at.X - _origin.X + Look.Gap) / P), 1, 6);
             var h = Math.Clamp((int)Math.Round((at.Y - _origin.Y + Look.Gap) / P), 1, 5);
-            if (Widgets.Find(_tile.Kind) is { } kind) (w, h) = kind.Sizes.OrderBy(s => Math.Abs(s.W - w) + Math.Abs(s.H - h)).First();
+            if (_tile.Kind == WidgetStack.Kind) (w, h) = WidgetStack.Sizes(_tile).OrderBy(s => Math.Abs(s.W - w) + Math.Abs(s.H - h)).First();
+            else if (Widgets.Find(_tile.Kind) is { } kind) (w, h) = kind.Sizes.OrderBy(s => Math.Abs(s.W - w) + Math.Abs(s.H - h)).First();
             if (w != _tile.W || h != _tile.H) Resize(_tile, w, h);
             return;
         }
@@ -633,7 +637,8 @@ internal sealed partial class BoardWindow : Window
         Canvas.SetTop(view, y);
         Look.Aim(view.Background, _place.X + x, _place.Y + y, view.Width, view.Height, _monitor);
 
-        var target = _tile.Kind == "apps" ? TargetAt(_tile, at) : null;
+        // An app dropped on apps makes a folder; a widget dropped on a widget of its size makes a stack.
+        var target = _tile.Kind == "apps" ? TargetAt(_tile, at) : StackTargetAt(_tile, at);
         if (target != _target)
         {
             if (_target is not null) Highlight(_target, false);
@@ -675,7 +680,7 @@ internal sealed partial class BoardWindow : Window
     // What clicking a widget's background does, for widgets that have such a thing.
     internal void Face(Tile t)
     {
-        if (_widgets.TryGetValue(t, out var made) && made.Element.Tag is Action click) click();
+        if (_widgets.TryGetValue(WidgetStack.Shown(t) ?? t, out var made) && made.Element.Tag is Action click) click();
     }
 
     public void Release(Point at)
@@ -716,6 +721,12 @@ internal sealed partial class BoardWindow : Window
             if (into is not null) Board.Merge(new Tile { Apps = { app! } }, into);
             else Board.Put(new Tile { Apps = { app! }, Page = Board.Page }, column, row);
             Rebuild();
+        }
+        else if (target is not null && t.Kind != "apps")
+        {
+            if (JoinStack(t, target)) Notify("Stacked. Scroll over it to flip; right-click to unstack.");
+            else Rebuild();
+            return;
         }
         else if (target is not null)
         {
