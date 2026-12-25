@@ -21,7 +21,7 @@ internal static class EveryTests
     private static readonly string[] Junk =
     {
         "", "-1", "0", "999999999999999999999", "NaN", "Infinity", "-1e308", "yes", "[", "[null]", "{}", "[\"\"]",
-        "9999-12-31T23:59:59.9999999+00:00", "0001-01-01", "\u202E\0\r\n\t\uD800", new string('x', 100_000)
+        null!, "9999-12-31T23:59:59.9999999+00:00", "0001-01-01", "\u202E\0\r\n\t\uD800", new string('x', 100_000)
     };
 
     public static async Task Run(Action<bool, string> check, string output)
@@ -64,7 +64,7 @@ internal static class EveryTests
                             _ = Widgets.Menu(t, () => { }).ToList();
                             built++;
                         }
-                        catch (Exception e) { thrown.Add($"{kind.Id} {w}x{h} junk of {junk.Length}: {e.GetType().Name} {e.Message}"); }
+                        catch (Exception e) { thrown.Add($"{kind.Id} {w}x{h} junk of {junk?.Length}: {e.GetType().Name} {e.Message}"); }
                     }
             var odd = new Board { Tiles = { new Tile { Kind = "notes", Options = { ["text"] = Junk[^2], ["name"] = "\uDC00" } } } };
             var file = Path.Combine(output, "odd.json");

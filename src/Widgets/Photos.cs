@@ -34,6 +34,9 @@ internal static partial class Widgets
         var pictures = new List<string>();
         string? current = null;
         var (busy, scannedAt, shownAt, checkedAt) = (false, 0L, 0L, 0L);
+        var (alive, turned) = (true, Option(t, "turn", ""));
+        // A load that ends after the widget was redrawn must not write over what was chosen since.
+        bool Stale() => !alive || PhotoFolder(t) != folder || Option(t, "turn", "") != turned;
 
         void Say(string words)
         {
@@ -52,6 +55,7 @@ internal static partial class Widgets
                 if (path == skip && pictures.Count > 1) path = pictures[(pictures.IndexOf(path) + 1) % pictures.Count];
                 if (path == current) break; // the only one
                 var read = await FileItems.Away(() => PictureFiles.Load(path, wide, tall)).WaitAsync(Patience);
+                if (Stale()) return;
                 if (read is null) { pictures.Remove(path); saved = ""; continue; }
                 (current, shownAt, checkedAt) = (path, Environment.TickCount64, Environment.TickCount64);
                 t.Options["_photo"] = path;
@@ -99,6 +103,7 @@ internal static partial class Widgets
             }
             catch (TimeoutException)
             {
+                scan = null; // ask the folder again, one question at a time, before loading from it
                 Say("Not answering");
             }
             catch (Exception e)
@@ -112,6 +117,8 @@ internal static partial class Widgets
 
         // A click opens the picture; a drag still moves the widget.
         root.Tag = (Action)(() => { if (current is not null) _ = FileItems.Open(current); });
+        root.Loaded += (_, _) => alive = true;
+        root.Unloaded += (_, _) => { if (!root.IsLoaded) alive = false; };
         Live(root, 1, Turn);
         return root;
     }

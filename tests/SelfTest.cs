@@ -20,6 +20,10 @@ internal static class SelfTest
 
         // Nothing here may touch the real layout, pins or desktop: data and pins live under the output folder.
         Paths.Use(Path.Combine(output, "data"));
+        // Never this computer's own Downloads or Pictures.
+        var (downloads, pictured) = (Directory.CreateDirectory(Path.Combine(output, "downloads")).FullName, Directory.CreateDirectory(Path.Combine(output, "pictures")).FullName);
+        FileItems.Downloads = () => downloads;
+        FileItems.Pictures = () => pictured;
         FakeApps.Make(Path.Combine(output, "apps"), DateTime.Now);
         var shortcuts = MakeShortcuts(Path.Combine(output, "shortcuts"));
         var pinFolder = MakeShortcuts(Path.Combine(output, "taskbar"), "Google Chrome", "Notepad", "Command Prompt");

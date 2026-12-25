@@ -45,7 +45,7 @@ internal static partial class Widgets
 
     public static Kind? Find(string id) => All.FirstOrDefault(k => k.Id == id);
 
-    public static string Option(Tile t, string key, string fallback) => t.Options.TryGetValue(key, out var v) ? v : fallback;
+    public static string Option(Tile t, string key, string fallback) => t.Options.TryGetValue(key, out var v) && v is not null ? v : fallback;
 
     public static FrameworkElement Build(Tile t, Action changed, Action? setUp = null) => t.Kind switch
     {

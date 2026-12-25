@@ -102,7 +102,7 @@ internal static class FileItems
             if (!folder && !File.Exists(full)) return "Missing";
             // With the slash, Windows cannot take a folder for a program of the same name beside it.
             if (folder && !full.EndsWith('\\')) full += "\\";
-            if (!Opening.Allowed(full, null)) return "Can't open";
+            if (!folder && !Opening.Allowed(full, null)) return "Can't open";
             Launch(full);
             return null;
         }

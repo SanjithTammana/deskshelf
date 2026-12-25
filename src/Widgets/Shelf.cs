@@ -26,7 +26,7 @@ internal static partial class Widgets
                     if (paths.Count == ShelfMost) break;
                 }
         }
-        catch (Exception e) when (e is JsonException or InvalidOperationException) { } // the second is what half a character in the text gives
+        catch (Exception e) when (e is JsonException or InvalidOperationException or ArgumentException) { } // half a character in the text gives either of the last two
         return paths;
     }
 

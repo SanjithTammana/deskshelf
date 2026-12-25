@@ -366,7 +366,7 @@ public sealed class Board
             t.Kind ??= "apps";
             t.Name ??= "";
             t.Apps = (t.Apps ?? new()).Where(a => !string.IsNullOrWhiteSpace(a)).ToList();
-            t.Options ??= new();
+            t.Options = (t.Options ?? new()).Where(o => o.Value is not null).ToDictionary();
             (t.W, t.H) = (Math.Clamp(t.W, 1, 6), Math.Clamp(t.H, 1, 5));
             (t.X, t.Y) = (Math.Clamp(t.X, 0, 200), Math.Clamp(t.Y, 0, 200));
             t.Page = Math.Clamp(t.Page, 0, MostPages - 1);
