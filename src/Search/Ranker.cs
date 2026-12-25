@@ -17,6 +17,17 @@ internal static class Ranker
         var initials = string.Concat(words.Select(w => w[0]));
         if (query.Length > 1 && initials.StartsWith(query, any)) return 70; // "vsc" finds Visual Studio Code
         if (name.Contains(query, any)) return 60;
+        var parts = query.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+        if (parts.Length > 1 && words.Count >= parts.Length)
+        {
+            var firstWords = words.Count - parts.Length + 1;
+            for (var count = 1; count <= firstWords; count++)
+            {
+                var prefix = count == 1 ? words[0].StartsWith(parts[0], any) : initials[..count].Equals(parts[0], any);
+                if (prefix && parts.Skip(1).Select((part, i) => words[count + i].StartsWith(part, any)).All(matches => matches))
+                    return 65; // "vs code" finds Visual Studio Code
+            }
+        }
 
         // The letters in order, with gaps: "pchm" finds PyCharm. Tighter matches rank higher.
         if (query.Length < 3) return 0;
