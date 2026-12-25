@@ -101,7 +101,7 @@ internal static partial class Widgets
             }
 
             var done = end is null && Option(t, TimerDone, "") == "yes";
-            if (done && wasRunning) flashingAt = Environment.TickCount64; // whoever noticed that it ran out
+            if (done && wasRunning) (flashingAt, armedAt) = (Environment.TickCount64, null); // whoever noticed that it ran out
             wasRunning = end is not null;
             var paused = end is null && left > 0;
             var seconds = end is not null || paused ? (int)Math.Ceiling(Math.Clamp(left, 0, FocusLength(t)))
@@ -182,7 +182,7 @@ internal static partial class Widgets
         }
 
         root.Loaded += (_, _) => inactive = false;
-        root.Unloaded += (_, _) => { inactive = true; armedAt = null; };
+        root.Unloaded += (_, _) => { if (!root.IsLoaded) (inactive, armedAt) = (true, null); }; // can arrive after it is back
         Live(root, 0.2, () => Draw(allowFinish: root.IsLoaded));
         return root;
     }

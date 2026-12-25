@@ -76,6 +76,7 @@ internal static partial class Widgets
             t.Options.Remove(CountName);
             t.Options.Remove(CountDate);
             Draw();
+            changed(); // or the editor is open again at the next start
         }
 
         void Save()
@@ -116,7 +117,7 @@ internal static partial class Widgets
             e.Handled = true;
         };
         root.Loaded += (_, _) => inactive = false;
-        root.Unloaded += (_, _) => inactive = true;
+        root.Unloaded += (_, _) => { if (!root.IsLoaded) inactive = true; }; // can arrive after it is back
         Live(root, 1, Draw);
         return root;
     }
@@ -145,7 +146,7 @@ internal static partial class Widgets
         System.Windows.Automation.AutomationProperties.SetName(box, label);
         var unloaded = false;
         box.Loaded += (_, _) => unloaded = false;
-        box.Unloaded += (_, _) => unloaded = true;
+        box.Unloaded += (_, _) => { if (!box.IsLoaded) unloaded = true; };
         box.TextChanged += (_, _) => { if (!unloaded) t.Options[draft] = box.Text; };
         if (Keyboard.FocusedElement is TextBox old && Equals(old.Tag, box.Tag))
         {

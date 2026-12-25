@@ -152,7 +152,7 @@ internal static partial class Widgets
                 scroll.ScrollToVerticalOffset(offset);
             restoring = false;
         };
-        root.Unloaded += (_, _) => inactive = true;
+        root.Unloaded += (_, _) => { if (!root.IsLoaded) inactive = true; }; // can arrive after it is back
         scroll.ScrollChanged += (_, e) =>
         {
             if (!inactive && !restoring && e.VerticalChange != 0)
