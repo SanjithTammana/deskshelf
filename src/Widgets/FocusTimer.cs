@@ -41,6 +41,20 @@ internal static partial class Widgets
         return button;
     }
 
+    /// <summary>Ends a timer whose time has come, whether or not its widget can be seen: it may be behind a
+    /// maximized window, on another page or under another card. True when this call ended it, and rang.</summary>
+    internal static bool FocusElapse(Tile t, DateTimeOffset now)
+    {
+        if (FocusDate(Option(t, TimerEnd, "")) is not { } end || end > now) return false;
+        t.Options.Remove(TimerEnd);
+        t.Options.Remove(TimerLeft);
+        t.Options[TimerDone] = "yes";
+        if (Pomodoro(t)) t.Options["_timerPhase"] = OnBreak(t) ? "work" : "break";
+        var bell = FocusBell;
+        _ = Task.Run(() => { try { bell(); } catch (Exception e) { Log.Write($"timer: {e.GetType().Name}"); } });
+        return true;
+    }
+
     private static FrameworkElement FocusTimer(Tile t, Action changed)
     {
         var face = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
@@ -56,7 +70,7 @@ internal static partial class Widgets
         face.Children.Add(controls);
         face.Children.Add(presets);
 
-        var inactive = false;
+        var (inactive, wasRunning) = (false, false);
         var flashingAt = long.MinValue;
         long? armedAt = null;
         DateTimeOffset? seenAt = null;
@@ -79,21 +93,16 @@ internal static partial class Widgets
             }
             seenAt = now;
             var left = end is { } deadline ? (deadline - now).TotalSeconds : FocusPaused(t) / 1000d;
-            if (end is not null && left <= 0 && allowFinish)
+            if (end is not null && left <= 0 && allowFinish && FocusElapse(t, now))
             {
-                t.Options.Remove(TimerEnd);
-                t.Options.Remove(TimerLeft);
-                t.Options[TimerDone] = "yes";
-                if (Pomodoro(t)) t.Options["_timerPhase"] = OnBreak(t) ? "work" : "break";
-                flashingAt = Environment.TickCount64;
                 end = null;
                 left = 0;
                 changed();
-                var bell = FocusBell;
-                _ = Task.Run(() => { try { bell(); } catch (Exception) { } });
             }
 
             var done = end is null && Option(t, TimerDone, "") == "yes";
+            if (done && wasRunning) flashingAt = Environment.TickCount64; // whoever noticed that it ran out
+            wasRunning = end is not null;
             var paused = end is null && left > 0;
             var seconds = end is not null || paused ? (int)Math.Ceiling(Math.Clamp(left, 0, FocusLength(t)))
                 : done && !Pomodoro(t) ? 0 : FocusLength(t);

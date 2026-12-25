@@ -117,6 +117,23 @@ internal static class StackTests
             check(model.Tiles.Count(t => t.Kind == "apps" && t.Apps.Count == 1) == 2, "ungroup places one tile per app");
             window.UndoRemoval();
             check(model.Tiles.Where(t => t.Kind == "apps").SequenceEqual(new[] { group }), "undo ungroup restores the group without keeping its singles");
+
+            // ---- a timer nobody can see still rings ----
+            var bells = 0;
+            var bell = Widgets.FocusBell;
+            Widgets.FocusBell = () => Interlocked.Increment(ref bells);
+            model.Tiles.Clear();
+            var due = DateTimeOffset.UtcNow.AddSeconds(-1).ToString("O");
+            var away = model.Put(new Tile { Kind = "timer", W = 2, H = 2, Options = { ["_timerEnd"] = due } }, 0, 0);
+            away.Page = 1;
+            var under = new Tile { Kind = "timer", W = 2, H = 2, Options = { ["_timerEnd"] = due } };
+            model.Tiles.Add(new Tile { Kind = WidgetStack.Kind, W = 2, H = 2, X = 3, Cards = new() { Card("notes", 2, 2), under } });
+            window.RingTimers(DateTimeOffset.UtcNow);
+            window.RingTimers(DateTimeOffset.UtcNow);
+            Thread.Sleep(200);
+            check(bells == 2 && away.Options.ContainsKey("_timerDone") && under.Options.ContainsKey("_timerDone"),
+                $"a timer on another page or under another card rings, and once ({bells})");
+            Widgets.FocusBell = bell;
         }
         finally { window.Retire(); }
     }

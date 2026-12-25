@@ -110,9 +110,26 @@ internal sealed partial class BoardWindow : Window
             level.Start(Dispatcher);
         };
 
+        if (display is null) WatchTimers(); // one watch, on the main screen, for every screen's timers
         if (display is not null) MoveTo(display);
         else if (DeskShelf.Display.Connected().FirstOrDefault(d => d.Primary) is { } primary) Follow(primary);
         else Reflow(SystemParameters.WorkArea);
+    }
+
+    private void WatchTimers()
+    {
+        var clock = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+        clock.Tick += (_, _) => RingTimers(Widgets.FocusNow());
+        clock.Start();
+        Closed += (_, _) => clock.Stop();
+    }
+
+    internal void RingTimers(DateTimeOffset now)
+    {
+        var rang = false;
+        foreach (var t in Board.AllTiles.SelectMany(WidgetStack.Cards).Where(t => t.Kind == "timer").ToList())
+            rang |= Widgets.FocusElapse(t, now);
+        if (rang) Changed();
     }
 
     private Display? _main; // the monitor the main screen's board was last laid on
