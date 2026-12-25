@@ -88,12 +88,13 @@ internal static partial class Widgets
         {
             // A row that has just slid under the pointer is not the one that was aimed at.
             if (switching || id == sound?.Current || (movedAt != 0 && Environment.TickCount64 - movedAt < SureAfter)) return;
+            var onScreen = root.IsLoaded; // taken off while Windows is asked: open nothing
             switching = true;
             var done = false;
             try { done = await Sound.Use(id).WaitAsync(Patience); }
             catch (Exception e) { Log.Write($"sound: {e.GetType().Name} {e.HResult:X8}"); }
             switching = false;
-            if (!done && !gone) Sound.OpenSettings(); // Windows would not: choosing there will
+            if (!done && !gone && (!onScreen || root.IsLoaded)) Sound.OpenSettings(); // Windows would not: choosing there will
             refresh();
         }
 
@@ -143,7 +144,8 @@ internal static partial class Widgets
             name.Text = ready ? OutputName(sound!.Outputs.FirstOrDefault(o => o.Id == sound.Current)?.Name ?? "")
                 : sound is not null ? "No sound output" : soundFailed ? "Sound unavailable" : "Looking…";
             name.ToolTip = name.Text;
-            volumeRow.Visibility = ready ? Visibility.Visible : Visibility.Collapsed;
+            var dial = ready ? Visibility.Visible : Visibility.Collapsed;
+            if (volumeRow.Visibility != dial) (volumeRow.Visibility, movedAt) = (dial, Environment.TickCount64); // the list below shifts
             if (ready)
             {
                 var part = double.IsFinite(sound!.Level) ? Math.Clamp(sound.Level, 0, 1) : 0;

@@ -25,7 +25,7 @@ internal static partial class Widgets
         var value = Option(t, key, "");
         if (value is null || value.Length is 0 or > 4_000_000) return default;
         try { return JsonSerializer.Deserialize<T>(value); }
-        catch (JsonException) { return default; }
+        catch (Exception e) when (e is JsonException or ArgumentException) { return default; } // half a surrogate pair is the latter
     }
 
     private static FrameworkElement Reminders(Tile t, Action changed)
