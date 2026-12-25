@@ -1,0 +1,17 @@
+{
+  "format": 1,
+  "type": "theme",
+  "name": "Plum",
+  "author": "DeskShelf",
+  "description": "Deep purple with a pale rose ink",
+  "theme": {
+    "tile": "#17101C",
+    "ink": "#F1DDE8",
+    "accent": "#C77DAB",
+    "back1": "#4A2D52",
+    "back2": "#130C17",
+    "pattern": "Glow",
+    "glass": 0.36,
+    "recolor": true
+  }
+}

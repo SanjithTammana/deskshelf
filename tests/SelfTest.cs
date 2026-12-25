@@ -20,6 +20,10 @@ internal static class SelfTest
 
         // Nothing here may touch the real layout, pins or desktop: data and pins live under the output folder.
         Paths.Use(Path.Combine(output, "data"));
+        // Never this computer's own Downloads or Pictures.
+        var (downloads, pictured) = (Directory.CreateDirectory(Path.Combine(output, "downloads")).FullName, Directory.CreateDirectory(Path.Combine(output, "pictures")).FullName);
+        FileItems.Downloads = () => downloads;
+        FileItems.Pictures = () => pictured;
         FakeApps.Make(Path.Combine(output, "apps"), DateTime.Now);
         var shortcuts = MakeShortcuts(Path.Combine(output, "shortcuts"));
         var pinFolder = MakeShortcuts(Path.Combine(output, "taskbar"), "Google Chrome", "Notepad", "Command Prompt");
@@ -539,6 +543,13 @@ internal static class SelfTest
                 await AppTests.Run(Check, output);
                 await StressTests.Run(Check, output, shortcuts[0]);
                 await BreakTests.Run(Check, output, shortcuts);
+                await ControlsTests.Run(Check, output);
+                await FilesTests.Run(Check, output);
+                await FocusTests.Run(Check, output);
+                await LibraryTests.Run(Check, output);
+                StackTests.Run(Check, output);
+                await EveryTests.Run(Check, output);
+                await HardeningTests.Run(Check, output, shortcuts);
 
                 // while the person works: nothing of the test is on screen, and an app is never covered
                 var shown = Application.Current.Windows.OfType<Window>().Select(w => new System.Windows.Interop.WindowInteropHelper(w).Handle).Where(h => h != IntPtr.Zero).ToList();

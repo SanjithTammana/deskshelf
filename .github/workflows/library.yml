@@ -1,0 +1,56 @@
+name: library
+
+# Checks what is offered to the community library. The checker is built from the branch being merged
+# into. A pull request can still edit this file, so library-guard.yml, which it cannot edit, fails any
+# contribution that touches more than library items.
+on:
+  pull_request:
+    paths: ["gallery/**"]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: windows-latest
+    steps:
+      - name: The checker, from the branch being merged into
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: base
+          persist-credentials: false
+
+      - name: The pull request, as data only
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: offered
+          persist-credentials: false
+          fetch-depth: 0
+
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: 10.0.x
+
+      - name: A contribution changes library items and nothing else
+        if: github.event.pull_request.author_association != 'OWNER'
+        shell: pwsh
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          # --no-renames, so a file moved into the library still counts as removed from where it was
+          $changed = git -C offered diff --no-renames --name-only "$env:BASE...$env:HEAD"
+          if ($LASTEXITCODE -ne 0) { throw 'the changes could not be listed' }
+          $other = $changed | Where-Object { $_ -notmatch '^gallery/(themes/[^/]+\.json|widgets/[^/]+\.json|index\.json)$' }
+          if ($other) { Write-Output "Only themes, widgets and the list may change. Also changed:"; $other; exit 1 }
+
+      - name: Check the library
+        shell: pwsh
+        run: |
+          dotnet publish base/DeskShelf.csproj -c Release -o checker
+          if ($LASTEXITCODE -ne 0) { throw 'the checker did not build' }
+          $run = Start-Process checker/DeskShelf.exe -ArgumentList '--lint', "`"$PWD/offered/gallery`"", "`"$PWD/report.txt`"" -PassThru
+          if (-not $run.WaitForExit(120000)) { $run.Kill(); throw 'the check did not finish' }
+          Get-Content report.txt
+          exit $run.ExitCode

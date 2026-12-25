@@ -18,6 +18,10 @@ public sealed class Tile
     public int[]? Home { get; set; } // x, y, page, width and height on the usual screen, while a smaller one has moved it
     public Dictionary<string, string> Options { get; set; } = new();
     public List<Block>? Blocks { get; set; } // what a widget built by hand is made of
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public List<Tile>? Cards { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public int ActiveCard { get; set; }
 }
 
 /// <summary>One piece of a hand-built widget, placed on its grid of half tiles.</summary>
@@ -88,10 +92,36 @@ public sealed class Board
 
     public const int MostPages = 12;
 
+    private object?[]? _pageMarks;
+
+    internal object MarkPage(int page)
+    {
+        _pageMarks ??= new object?[MostPages];
+        return _pageMarks[page] ??= new object();
+    }
+
+    internal int PageOf(object mark)
+    {
+        var page = _pageMarks is null ? -1 : Array.IndexOf(_pageMarks, mark);
+        return page < Pages ? page : -1;
+    }
+
+    internal void ForgetMissingPages()
+    {
+        if (_pageMarks is not null && Pages < MostPages) Array.Clear(_pageMarks, Pages, MostPages - Pages);
+    }
+
     /// <summary>Drops pages with nothing on them, keeping the person on the page they were looking at.</summary>
     public bool Compact()
     {
         var used = Tiles.Select(t => t.Page).Distinct().OrderBy(p => p).ToList();
+        if (_pageMarks is { } marks)
+        {
+            var kept = new object?[MostPages];
+            if (used.Count == 0) kept[0] = marks[0];
+            else for (var i = 0; i < used.Count; i++) kept[i] = marks[used[i]];
+            _pageMarks = kept;
+        }
         var shown = Math.Max(0, used.Count(p => p <= Page) - 1);
         var changed = shown != Page;
         foreach (var t in Tiles)
@@ -128,6 +158,7 @@ public sealed class Board
     /// one. A tile larger than the screen is shrunk to it. False only when every page is full.</summary>
     public bool Settle(Tile tile, double fx, double fy)
     {
+        var (wide, tall) = (tile.W, tile.H);
         (tile.W, tile.H) = (Math.Min(tile.W, Math.Max(1, Columns)), Math.Min(tile.H, Math.Max(1, Rows)));
         var first = Math.Clamp(tile.Page, 0, MostPages - 1);
         for (var n = 0; n < MostPages; n++)
@@ -135,14 +166,15 @@ public sealed class Board
             tile.Page = (first + n) % MostPages;
             if (Nearest(tile, fx, fy) is var (x, y)) { (tile.X, tile.Y) = (x, y); return true; }
         }
-        tile.Page = first;
+        (tile.Page, tile.W, tile.H) = (first, wide, tall); // nowhere to go: it is not made smaller for nothing
         return false;
     }
 
     /// <summary>Adds a tile where there is room, so tiles never stack.</summary>
     public Tile Put(Tile tile, double fx, double fy)
     {
-        if (!Settle(tile, fx, fy)) (tile.X, tile.Y) = (0, 0);
+        if (!Settle(tile, fx, fy)) // a new tile with nowhere to go is still kept to the size of the screen
+            (tile.X, tile.Y, tile.W, tile.H) = (0, 0, Math.Min(tile.W, Math.Max(1, Columns)), Math.Min(tile.H, Math.Max(1, Rows)));
         Tiles.Add(tile);
         return tile;
     }
@@ -181,7 +213,7 @@ public sealed class Board
         if (installed.Count == 0) return false;
         var first = Installed.Count == 0;
         var present = installed.Select(a => StorePrefix + a.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var gone = Tiles.SelectMany(t => t.Apps).Where(a => IsStore(a) && !present.Contains(a)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var gone = AllTiles.SelectMany(t => t.Apps).Where(a => IsStore(a) && !present.Contains(a)).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var changed = !gone.SetEquals(Gone);
         Gone = gone;
         foreach (var (name, id) in installed)
@@ -194,7 +226,7 @@ public sealed class Board
             Newest.Insert(0, path);
             Names[path] = name;
             if (Newest.Count > 10) Newest.RemoveAt(Newest.Count - 1);
-            if (Tiles.Any(t => t.Apps.Any(a => Stem(a).Equals(name, StringComparison.OrdinalIgnoreCase)))) continue;
+            if (AllTiles.Any(t => t.Apps.Any(a => Stem(a).Equals(name, StringComparison.OrdinalIgnoreCase)))) continue;
             Names[path] = name;
             Inbox(path);
         }
@@ -219,13 +251,13 @@ public sealed class Board
 
             // An updated app replaces its old, now missing, shortcut where it already sits.
             var replaced = false;
-            foreach (var tile in Tiles)
+            foreach (var tile in AllTiles)
             {
                 var i = tile.Apps.FindIndex(a => !Exists(a) && Stem(a).Equals(Stem(path), StringComparison.OrdinalIgnoreCase));
                 if (i >= 0) { tile.Apps[i] = path; replaced = true; }
             }
             // Already on the board, perhaps as the Start menu's entry for the same app.
-            if (replaced || Tiles.Any(t => t.Apps.Any(a => Stem(a).Equals(Stem(path), StringComparison.OrdinalIgnoreCase)))) continue;
+            if (replaced || AllTiles.Any(t => t.Apps.Any(a => Stem(a).Equals(Stem(path), StringComparison.OrdinalIgnoreCase)))) continue;
             Inbox(path);
         }
         return changed;
@@ -265,7 +297,7 @@ public sealed class Board
 
     public static Board? Load(string file)
     {
-        if (!File.Exists(file)) return null;
+        if (!File.Exists(file)) return File.Exists(file + ".bak") ? Read(file + ".bak") : null; // removed or quarantined
         return Read(file) ?? Read(file + ".bak"); // the copy from before the last save
     }
 
@@ -309,9 +341,11 @@ public sealed class Board
     }
 
     // Values no DeskShelf would write (hand edits, another version) are put back in range.
-    private void Repair()
+    private void Repair(HashSet<string>? ids = null)
     {
         Tiles ??= new();
+        ids ??= Tiles.Concat(Screens?.Values.SelectMany(s => s?.Tiles ?? new()) ?? Enumerable.Empty<Tile>())
+            .Where(t => !string.IsNullOrWhiteSpace(t?.Id)).Select(t => t.Id).ToHashSet(StringComparer.Ordinal);
         Seen ??= new();
         Installed ??= new();
         Names ??= new(StringComparer.OrdinalIgnoreCase);
@@ -334,11 +368,25 @@ public sealed class Board
             t.Kind ??= "apps";
             t.Name ??= "";
             t.Apps = (t.Apps ?? new()).Where(a => !string.IsNullOrWhiteSpace(a)).ToList();
-            t.Options ??= new();
+            t.Options = (t.Options ?? new()).Where(o => o.Value is not null).ToDictionary();
             (t.W, t.H) = (Math.Clamp(t.W, 1, 6), Math.Clamp(t.H, 1, 5));
             (t.X, t.Y) = (Math.Clamp(t.X, 0, 200), Math.Clamp(t.Y, 0, 200));
             t.Page = Math.Clamp(t.Page, 0, MostPages - 1);
             if (t.Home is { Length: < 2 }) t.Home = null;
+        }
+        for (var i = Tiles.Count - 1; i >= 0; i--)
+        {
+            var t = Tiles[i];
+            if (t.Kind == WidgetStack.Kind)
+            {
+                if (WidgetStack.Repair(t, ids) is { } repaired) Tiles[i] = repaired;
+                else Tiles.RemoveAt(i);
+            }
+            else
+            {
+                t.Cards = null;
+                t.ActiveCard = 0;
+            }
         }
         Tiles.RemoveAll(t => t.Kind == "apps" && t.Apps.Count == 0);
         Page = Math.Clamp(Page, 0, Tiles.Count == 0 ? 0 : Tiles.Max(t => t.Page));
@@ -348,7 +396,7 @@ public sealed class Board
         {
             layout.Model ??= "";
             var view = new Board { Tiles = layout.Tiles ?? new(), Page = layout.Page };
-            view.Repair(); // the same rules as for the main screen's tiles
+            view.Repair(ids); // the same rules as for the main screen's tiles
             (layout.Tiles, layout.Page) = (view.Tiles, view.Page);
         }
     }
@@ -374,10 +422,17 @@ public sealed class Board
 
     public static List<string> Shortcuts() =>
         new[] { Environment.SpecialFolder.DesktopDirectory, Environment.SpecialFolder.CommonDesktopDirectory }
-            .SelectMany(f => Directory.EnumerateFiles(Environment.GetFolderPath(f)))
+            .SelectMany(f => FilesIn(Environment.GetFolderPath(f)))
             .Where(IsShortcut)
             .OrderBy(Path.GetFileNameWithoutExtension, StringComparer.CurrentCultureIgnoreCase)
             .ToList();
+
+    // A Desktop that is missing or cut off (OneDrive, a locked-down PC) must not stop the app from starting.
+    private static string[] FilesIn(string folder)
+    {
+        try { return Directory.Exists(folder) ? Directory.GetFiles(folder) : Array.Empty<string>(); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return Array.Empty<string>(); }
+    }
 
     public static bool IsShortcut(string p) =>
         p.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase) || p.EndsWith(".url", StringComparison.OrdinalIgnoreCase);

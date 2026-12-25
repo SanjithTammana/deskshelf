@@ -1,0 +1,47 @@
+{
+  "format": 1,
+  "items": [
+    {
+      "type": "theme",
+      "id": "plum",
+      "name": "Plum",
+      "author": "DeskShelf"
+    },
+    {
+      "type": "theme",
+      "id": "sage",
+      "name": "Sage",
+      "author": "DeskShelf"
+    },
+    {
+      "type": "theme",
+      "id": "sandstone",
+      "name": "Sandstone",
+      "author": "DeskShelf"
+    },
+    {
+      "type": "theme",
+      "id": "signal",
+      "name": "Signal",
+      "author": "DeskShelf"
+    },
+    {
+      "type": "widget",
+      "id": "developer-links",
+      "name": "Developer links",
+      "author": "DeskShelf"
+    },
+    {
+      "type": "widget",
+      "id": "network",
+      "name": "Network",
+      "author": "DeskShelf"
+    },
+    {
+      "type": "widget",
+      "id": "vitals",
+      "name": "Vitals",
+      "author": "DeskShelf"
+    }
+  ]
+}

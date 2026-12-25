@@ -28,6 +28,12 @@ internal static class Program
 #endif
         switch (args)
         {
+            // Checks a library folder, as each pull request to it is checked.
+            case ["--lint", var library, var report, .. var more]:
+                var faults = Library.Lint(library, more is ["--write"]);
+                File.WriteAllLines(report, faults.Count == 0 ? new[] { "The library is in order." } : faults.ToArray());
+                Environment.ExitCode = faults.Count == 0 ? 0 : 1;
+                return;
             case ["--open", var path]:
                 Open(path);
                 return;
@@ -96,7 +102,12 @@ internal static class Program
         FollowScreen(window, screens);
         var running = new RunningIcons();
         running.Start(window);
-        app.Exit += (_, _) => running.Stop();
+        app.Exit += (_, _) =>
+        {
+            // Whatever happens here, the next handler must still give the desktop back and save.
+            try { running.Stop(); }
+            catch (Exception e) { Log.Write($"running icons: stop: {e.GetType().Name} {e.HResult:X8}"); }
+        };
         app.Exit += (_, _) =>
         {
             // Let a change to Windows that is under way finish, so it cannot hide the icons after this.
@@ -244,7 +255,7 @@ internal static class Program
 
     private static void Open(string path)
     {
-        try { Process.Start(new ProcessStartInfo(path) { UseShellExecute = true }); }
+        try { Process.Start(new ProcessStartInfo(Opening.AsOpened(path)) { UseShellExecute = true }); }
         catch (Exception e) { Log.Write($"launch failed: {e.GetType().Name} {e.HResult:X8}"); }
     }
 
@@ -269,6 +280,7 @@ internal static class Program
             window.Board.Route(Board.Shortcuts());
             Icons.Forget();
             window.Redraw();
+            foreach (var other in window.Screens?.Others ?? Enumerable.Empty<BoardWindow>()) other.Redraw();
             window.Board.Save(Paths.State);
         };
         void Poke(string path)
@@ -318,6 +330,7 @@ internal static class Program
                     if (!window.Board.Discover(installed)) return;
                     window.Board.Save(Paths.State);
                     window.Redraw();
+                    foreach (var other in window.Screens?.Others ?? Enumerable.Empty<BoardWindow>()) other.Redraw();
                 });
                 if (startChanged.WaitOne(TimeSpan.FromMinutes(3))) Thread.Sleep(5000); // let the installer finish
             }

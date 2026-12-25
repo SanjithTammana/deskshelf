@@ -83,7 +83,7 @@ internal sealed class RunningIcons
             if (_stopped || window.Previewing) return;
             if (!board.Match.Applied || !board.Match.TaskbarIcons)
             {
-                if (_done.Count > 0) Clear();
+                if (_done.Count > 0 || _before.Count > 0) Clear(); // the second: themed by a run that was cut short
                 return;
             }
 
@@ -148,6 +148,8 @@ internal sealed class RunningIcons
                 }
             }
             foreach (var gone in _done.Keys.Where(h => !IsWindow(h)).ToList()) _done.Remove(gone);
+            _refused.RemoveWhere(h => !IsWindow(h)); // Windows reuses a closed window's number
+            foreach (var gone in _left.Keys.Where(h => !IsWindow(h)).ToList()) _left.Remove(gone);
             var closed = _before.Keys.Where(h => !IsWindow(h)).ToList();
             foreach (var gone in closed) _before.Remove(gone);
             if (closed.Count > 0) Keep(_folder, _before);
@@ -197,7 +199,7 @@ internal sealed class RunningIcons
             catch (Exception e) { Log.Write($"running icons: restore: {e.GetType().Name} {e.HResult:X8}"); }
         }
         _before.Clear();
-        File.Delete(Notes(_folder));
+        if (File.Exists(Notes(_folder))) File.Delete(Notes(_folder)); // the folder is only made once something is themed
         _done.Clear();
         _refused.Clear();
         _left.Clear();
@@ -230,7 +232,9 @@ internal sealed class RunningIcons
             foreach (var link in Directory.EnumerateFiles(Match.TaskbarFolder, "*.lnk"))
             {
                 if (LinkAppId(link) is { } id && id.StartsWith(Prefix, StringComparison.Ordinal)) { ours.Add(id); continue; } // pinned from a themed button: join it
-                var target = ReadLink(link).Target;
+                string target;
+                try { target = Environment.ExpandEnvironmentVariables(ReadLink(link).Target); } // pins may say %windir%
+                catch (Exception e) { Log.Write($"running icons: pin: {e.GetType().Name} {e.HResult:X8}"); continue; }
                 if (target.Length == 0) explorer = true;
                 else files.Add(target);
             }

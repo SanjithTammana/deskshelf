@@ -27,15 +27,25 @@ internal static partial class Widgets
         new("weather", "Weather", new[] { (1, 1), (2, 1), (2, 2), (4, 2) }, 2),
         new("agenda", "Agenda", new[] { (2, 1), (2, 2), (3, 3), (4, 2) }, 1),
         new("bluetooth", "Bluetooth", new[] { (1, 1), (2, 1), (2, 2), (3, 2), (3, 3) }, 2),
+        new("controls", "Controls", new[] { (2, 1), (2, 2), (3, 2), (3, 3) }, 1),
+        new("shelf", "Shelf", new[] { (2, 1), (2, 2), (3, 2), (3, 3), (4, 2), (4, 4) }, 1),
+        new("folder", "Folder", new[] { (2, 2), (3, 2), (3, 3), (4, 4) }, 0),
+        new("photos", "Photos", new[] { (1, 1), (2, 2), (3, 2), (3, 3), (4, 4) }, 1),
+        new("timer", "Focus timer", new[] { (1, 1), (2, 1), (2, 2) }, 2),
+        new("countdown", "Countdown", new[] { (1, 1), (2, 1), (2, 2) }, 0),
+        new("reminders", "Reminders", new[] { (2, 2), (3, 3), (4, 3) }, 0),
         // One for any program on the computer, and one for any program that writes a widget file.
         new("app", "App", AppSizes, 2),
         new("feed", "Widget file", AppSizes, 2),
         new("custom", "My widget", new[] { (1, 1), (2, 1), (2, 2), (3, 2), (3, 3), (4, 2), (4, 4) }, 2)
     };
 
+    /// <summary>Marks data dragged out of a widget.</summary>
+    public const string OwnDrag = "DeskShelf.Item";
+
     public static Kind? Find(string id) => All.FirstOrDefault(k => k.Id == id);
 
-    public static string Option(Tile t, string key, string fallback) => t.Options.TryGetValue(key, out var v) ? v : fallback;
+    public static string Option(Tile t, string key, string fallback) => t.Options.TryGetValue(key, out var v) && v is not null ? v : fallback;
 
     public static FrameworkElement Build(Tile t, Action changed, Action? setUp = null) => t.Kind switch
     {
@@ -49,10 +59,30 @@ internal static partial class Widgets
         "weather" => Weather(t, setUp),
         "agenda" => Agenda(t, setUp),
         "bluetooth" => Bluetooth(t, setUp),
+        "controls" => Controls(t),
+        "shelf" => Shelf(t, changed),
+        "folder" => Folder(t, changed),
+        "photos" => Photos(t, changed),
+        "timer" => FocusTimer(t, changed),
+        "countdown" => Countdown(t, changed),
+        "reminders" => Reminders(t, changed),
         "app" => AppWidget(t),
         "custom" => CustomWidget(t),
         "feed" => FeedWidget(t),
         _ => new Grid()
+    };
+
+    /// <summary>What a widget adds to its own right-click menu. The action given to it redraws and saves.</summary>
+    public static IEnumerable<(string Text, Action Run)> Menu(Tile t, Action changed) => t.Kind switch
+    {
+        "controls" => ControlsMenu(t, changed),
+        "shelf" => ShelfMenu(t, changed),
+        "folder" => FolderMenu(t, changed),
+        "photos" => PhotosMenu(t, changed),
+        "timer" => FocusTimerMenu(t, changed),
+        "countdown" => CountdownMenu(t, changed),
+        "reminders" => RemindersMenu(t, changed),
+        _ => Array.Empty<(string, Action)>()
     };
 
     // Runs only while the widget is on screen.

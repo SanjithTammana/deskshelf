@@ -42,6 +42,21 @@ internal static partial class Widgets
         Grid.SetRowSpan(element, bh);
     }
 
+    // Made smaller on the desktop, a widget shows what still has a place; the rest returns with the size.
+    internal static List<(Block Block, Int32Rect At)> Seated(Tile t)
+    {
+        var seated = new List<(Block Block, Int32Rect At)>();
+        foreach (var b in (t.Blocks ?? new()).Take(40))
+        {
+            var probe = new Border();
+            Seat(probe, b, t.W, t.H);
+            var at = new Int32Rect(Grid.GetColumn(probe), Grid.GetRow(probe), Grid.GetColumnSpan(probe), Grid.GetRowSpan(probe));
+            if (!seated.Any(o => at.X < o.At.X + o.At.Width && o.At.X < at.X + at.Width && at.Y < o.At.Y + o.At.Height && o.At.Y < at.Y + at.Height))
+                seated.Add((b, at));
+        }
+        return seated;
+    }
+
     private static FrameworkElement CustomWidget(Tile t)
     {
         var root = Units(t.W, t.H);
@@ -56,17 +71,7 @@ internal static partial class Widgets
             root.Children.Add(hint);
             return root;
         }
-        // Made smaller on the desktop, a widget shows what still has a place; the rest returns with the size.
-        var taken = new List<Int32Rect>();
-        blocks = blocks.Where(b =>
-        {
-            var probe = new Border();
-            Seat(probe, b, t.W, t.H);
-            var (x, y, bw, bh) = (Grid.GetColumn(probe), Grid.GetRow(probe), Grid.GetColumnSpan(probe), Grid.GetRowSpan(probe));
-            if (taken.Any(o => x < o.X + o.Width && o.X < x + bw && y < o.Y + o.Height && o.Y < y + bh)) return false;
-            taken.Add(new Int32Rect(x, y, bw, bh));
-            return true;
-        }).ToList();
+        blocks = Seated(t).Select(p => p.Block).ToList();
         var hosts = blocks.Select(b =>
         {
             var host = new Border { Margin = new Thickness(3), ClipToBounds = true, Background = Brushes.Transparent };
@@ -133,7 +138,11 @@ internal static partial class Widgets
             if (icon.Length > 0 && Board.Exists(icon)) centre.Children.Add(Look.Icon(icon, Look.Theme.Recolor, b.H > 1 ? 30 : 18));
             Add(label, 10, Look.Ink);
             var face = new Border { CornerRadius = new CornerRadius(12), Background = Look.Hover, Child = centre };
-            if (b.Source == Sources.Button && b.Target.Length > 0) Click(face, () => Start(b.Target));
+            if (b.Source == Sources.Button && b.Target.Length > 0)
+            {
+                face.ToolTip = b.Target; // where a button goes can always be seen
+                Click(face, () => Start(b.Target));
+            }
             else if (content?.Tap is { } open) Click(face, () => Do(open));
             return face;
         }

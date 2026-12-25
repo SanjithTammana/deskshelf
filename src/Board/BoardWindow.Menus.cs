@@ -86,7 +86,7 @@ internal sealed partial class BoardWindow
                 Item($"Pin {name} to taskbar", () => PinRequested?.Invoke(PinTarget.App(one)));
                 Item($"Add {name} widget", () => AddAppWidget(one, null));
                 if (t.Apps.Count > 1) Item("Move out of group", () => { Board.Take(t, one); Board.Put(new Tile { Apps = { one }, Page = t.Page }, t.X, t.Y + t.H); Rebuild(); Changed(); });
-                Item("Remove from screen", () => { Board.Take(t, one); Rebuild(); Changed(); });
+                Item("Remove from screen", () => RemoveApp(t, one));
             }
             if (t.Apps.Count > 1)
             {
@@ -99,42 +99,10 @@ internal sealed partial class BoardWindow
                     Activate();
                     Dispatcher.BeginInvoke(DispatcherPriority.Input, () => { _naming?.Focus(); _naming?.SelectAll(); });
                 });
-                Item("Ungroup", () =>
-                {
-                    Board.Tiles.Remove(t);
-                    foreach (var a in t.Apps) Board.Put(new Tile { Apps = { a }, Page = t.Page }, t.X, t.Y);
-                    Rebuild();
-                    Changed();
-                });
+                Item("Ungroup", () => Ungroup(t));
             }
         }
-        else if (Widgets.Find(t.Kind) is { } kind)
-        {
-            var sizes = Item("Size");
-            into = sizes;
-            foreach (var (w, h) in kind.Sizes)
-                Item($"{w} × {h}", () => { if (!Resize(t, w, h)) Notify("Not enough room there. Move the widget first."); else Changed(); }, t.W == w && t.H == h);
-            into = menu;
-            if (t.Kind == "clock")
-            {
-                void Choice(string title, string key, string fallback, params string[] values)
-                {
-                    into = menu;
-                    var parent = Item(title);
-                    into = parent;
-                    foreach (var v in values)
-                        Item(v, () => { t.Options[key] = v; Fill(t); Changed(); }, Widgets.Option(t, key, fallback) == v);
-                    into = menu;
-                }
-                Choice("Face", "face", t.W == 1 && t.H == 1 ? "Analog" : "Dots", "Dots", "Digital", "Analog");
-                Choice("Hours", "hours", "24", "12", "24");
-            }
-            if (t.Kind == "custom") Item("Edit widget…", () => BuildWidget(t));
-            if (t.Kind == "weather") Item("Choose city…", () => ChooseCity(t));
-            if (t.Kind == "agenda") Item("Calendar…", () => ChooseCalendar(t));
-            if (t.Kind == "bluetooth") Item("Add or remove devices…", ShowDevices);
-            Item("Remove widget", () => { Board.Tiles.Remove(t); Rebuild(); Changed(); });
-        }
+        else WidgetEntries(menu, t);
 
         Line();
         var move = Item("Move to page");

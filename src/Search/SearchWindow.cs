@@ -13,6 +13,8 @@ internal sealed record Found(string Title, string Detail, string? App, Action Ru
 /// <summary>A small box over whatever is in front: type a few letters, press Enter.</summary>
 internal sealed class SearchWindow : Window
 {
+    internal static Action<string> CopyAnswer = Clipboard.SetText;
+
     private const int Shown = 7;
     private readonly IReadOnlyList<Found> _all;
     private readonly TextBox _box;
@@ -83,7 +85,7 @@ internal sealed class SearchWindow : Window
 
     public void Accept(int which)
     {
-        if (which < 0 || which >= _found.Count) return;
+        if (_closing || which < 0 || which >= _found.Count) return;
         var chosen = _found[which];
         Dismiss();
         chosen.Run();
@@ -94,6 +96,15 @@ internal sealed class SearchWindow : Window
         _found = _box.Text.Trim().Length == 0
             ? _all.Where(f => f.Favour > 2).OrderByDescending(f => f.Favour).Take(Shown).ToList() // the usual ones
             : Ranker.Rank(_box.Text, _all, f => f.Title, f => f.Favour, Shown);
+        if (SearchMath.Answer(_box.Text) is { } answer)
+        {
+            _found.Insert(0, new Found(answer, "Enter to copy", null, () =>
+            {
+                try { CopyAnswer(answer); }
+                catch (ExternalException e) { Log.Write($"search clipboard: {e.HResult:X8}"); }
+            }));
+            if (_found.Count > Shown) _found.RemoveAt(Shown);
+        }
         _picked = 0;
         Draw();
     }
@@ -123,7 +134,7 @@ internal sealed class SearchWindow : Window
             row.Children.Add(detail);
             row.Children.Add(Look.Text(found.Title, 13));
             var line = new Border { Child = row, Padding = new Thickness(10, 7, 10, 7), CornerRadius = new CornerRadius(8), Background = at == _picked ? Look.Hover : Brushes.Transparent, Cursor = Cursors.Hand };
-            line.MouseLeftButtonUp += (_, _) => Accept(at);
+            line.MouseLeftButtonUp += (_, _) => { if (at < _found.Count && ReferenceEquals(_found[at], found)) Accept(at); };
             _rows.Children.Add(line);
         }
     }

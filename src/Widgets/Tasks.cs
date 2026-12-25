@@ -173,7 +173,7 @@ internal static partial class Widgets
 
     private static void Start(string what)
     {
-        try { Process.Start(new ProcessStartInfo(what) { UseShellExecute = true }); }
+        try { Process.Start(new ProcessStartInfo(Opening.AsOpened(what)) { UseShellExecute = true }); }
         catch (Exception e) { Log.Write($"launch failed: {e.GetType().Name} {e.HResult:X8}"); }
     }
 }

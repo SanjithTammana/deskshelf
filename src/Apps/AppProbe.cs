@@ -27,7 +27,7 @@ internal static class Opening
         ".exe", ".com", ".bat", ".cmd", ".ps1", ".psm1", ".vbs", ".vbe", ".wsf", ".wsh", ".ws", ".msi", ".msp", ".scr", ".pif",
         ".cpl", ".hta", ".lnk", ".url", ".reg", ".jar", ".msc", ".inf", ".scf", ".appref-ms", ".application", ".settingcontent-ms",
         ".diagcab", ".appinstaller", ".msix", ".msixbundle", ".appx", ".appxbundle", ".library-ms", ".search-ms", ".gadget", ".sct",
-        ".chm", ".pyz", ".pyzw", ".jnlp", ".xbap", ".website"
+        ".chm", ".pyz", ".pyzw", ".jnlp", ".xbap", ".website", ".ahk", ".au3"
     };
 
     // What Windows may be left to open: kinds of file that are read, not run. Code is not among them, as
@@ -45,7 +45,7 @@ internal static class Opening
         "explorer", "cmd", "powershell", "pwsh", "wt", "windowsterminal", "conhost", "python", "pythonw", "py", "wscript",
         "cscript", "mshta", "node", "bash", "wsl", "java", "javaw", "ruby", "perl", "rundll32", "regsvr32", "msiexec",
         "php", "lua", "sh", "deno", "bun", "tclsh", "wish", "rscript", "julia", "groovy", "dotnet",
-        "git-bash", "zsh", "fish", "nu", "busybox", "ipython", "pypy", "tsx", "ts-node", "msbuild", "make", "autohotkey"
+        "git-bash", "zsh", "fish", "nu", "busybox", "busybox64u", "autohotkeyu", "autohotkeya", "autohotkeyux", "luajit", "ipython", "pypy", "tsx", "ts-node", "msbuild", "make", "autohotkey"
     };
 
     /// <summary>Whether a file can be handed to this program to be read: it is there, and does not run what it is given.</summary>
@@ -55,9 +55,15 @@ internal static class Opening
 
     private static readonly Regex Version = new(@"[-_.]?\d[\d._]*t?$");
 
+    /// <summary>A folder is named with its slash, or Windows may run a program of the same name beside it.</summary>
+    public static string AsOpened(string target) => !target.EndsWith('\\') && Directory.Exists(target) ? target + "\\" : target;
+
     public static bool Allowed(string target, string? with)
     {
         if (Uri.TryCreate(target, UriKind.Absolute, out var address) && (address.Scheme == Uri.UriSchemeHttp || address.Scheme == Uri.UriSchemeHttps)) return true;
+        // Device forms reach a file without its name being tidied or a short name (MACROS~1.DOC) looked up.
+        if (target.StartsWith(@"\\?\", StringComparison.Ordinal) || target.StartsWith(@"\\.\", StringComparison.Ordinal)
+            || target.StartsWith(@"\??\", StringComparison.Ordinal)) return false;
         try
         {
             if (!System.IO.Path.IsPathFullyQualified(target)) return false;

@@ -25,6 +25,8 @@ internal static partial class Widgets
         }
     }
 
+    private static string Short(string? words) => BluetoothDevices.Clean(words ?? "", 200).Trim();
+
     private static FrameworkElement Media()
     {
         var root = new StackPanel { Margin = new Thickness(12, 8, 12, 8), VerticalAlignment = VerticalAlignment.Center };
@@ -58,10 +60,11 @@ internal static partial class Widgets
             var seen = ("Nothing playing", "");
             try
             {
-                manager ??= await GlobalSystemMediaTransportControlsSessionManager.RequestAsync();
+                // A frozen player must not leave the last song up for ever.
+                manager ??= await GlobalSystemMediaTransportControlsSessionManager.RequestAsync().AsTask().WaitAsync(Patience);
                 if (manager.GetCurrentSession() is { } session
-                    && await session.TryGetMediaPropertiesAsync() is { } info && !string.IsNullOrWhiteSpace(info.Title))
-                    seen = (info.Title, info.Artist);
+                    && await session.TryGetMediaPropertiesAsync().AsTask().WaitAsync(Patience) is { } info && !string.IsNullOrWhiteSpace(info.Title))
+                    seen = (Short(info.Title), Short(info.Artist)); // a web page chooses these
             }
             catch (Exception e)
             {

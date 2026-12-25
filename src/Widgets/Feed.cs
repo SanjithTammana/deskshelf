@@ -52,7 +52,7 @@ internal static class Feed
         var wait = entry.Failed ? TimeSpan.FromMinutes(1) : fresh; // try again soon after a failure
         try
         {
-            if (entry.Task is null || (entry.Task.IsCompleted && Now() - entry.At >= wait))
+            if (entry.Task is null || (entry.Task.IsCompleted && (Now() - entry.At).Duration() >= wait)) // either way: clocks get set back
             {
                 entry.At = Now();
                 entry.Task = Fetch(address);
@@ -65,7 +65,7 @@ internal static class Feed
             if (!entry.Failed) Log.Write($"feed: {e.GetType().Name} {(e as HttpRequestException)?.StatusCode}");
             entry.Failed = true;
         }
-        var tooOld = entry.Failed && keep is { } longest && Now() - entry.GoodAt > longest;
+        var tooOld = entry.Failed && keep is { } longest && (Now() - entry.GoodAt).Duration() > longest;
         return (tooOld ? null : entry.Good, entry.Failed);
     }
 

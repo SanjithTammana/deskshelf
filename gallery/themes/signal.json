@@ -1,0 +1,17 @@
+{
+  "format": 1,
+  "type": "theme",
+  "name": "Signal",
+  "author": "DeskShelf",
+  "description": "Black, white and one red dot",
+  "theme": {
+    "tile": "#000000",
+    "ink": "#FFFFFF",
+    "accent": "#D71921",
+    "back1": "#101010",
+    "back2": "#000000",
+    "pattern": "Dots",
+    "glass": 0.0,
+    "recolor": true
+  }
+}

@@ -181,6 +181,7 @@ internal static class Look
         button.MouseEnter += (_, _) => { if (!filled) button.Background = Hover; };
         button.MouseLeave += (_, _) => { if (!filled) button.Background = Brushes.Transparent; };
         button.Click += (_, _) => run();
+        button.IsEnabledChanged += (_, _) => button.Opacity = button.IsEnabled ? 1 : 0.35; // this template shows nothing by itself
         return button;
     }
 

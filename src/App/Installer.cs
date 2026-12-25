@@ -70,7 +70,7 @@ internal static class Installer
             Register();
             Process.Start(new ProcessStartInfo(Paths.InstalledExe, "--startup") { UseShellExecute = true });
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or Win32Exception)
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or Win32Exception or System.Runtime.InteropServices.COMException)
         {
             Log.Write($"install: {e.GetType().Name} {e.HResult:X8}");
             Warn($"DeskShelf could not be installed.\n\n{e.Message}");

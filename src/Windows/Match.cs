@@ -347,13 +347,18 @@ internal static class Match
         foreach (var saved in Directory.EnumerateFiles(backup, "*.lnk"))
         {
             var link = Path.Combine(TaskbarFolder, Path.GetFileName(saved));
-            if (File.Exists(link) && IsThemed(ReadLink(link).Icon))
+            try
             {
-                var (icon, index) = IconOf(saved);
-                EditLink(link, icon: icon, iconIndex: index);
-                Refresh(link);
+                if (File.Exists(link) && IsThemed(ReadLink(link).Icon))
+                {
+                    var (icon, index) = IconOf(saved);
+                    EditLink(link, icon: icon, iconIndex: index);
+                    Refresh(link);
+                }
+                File.Delete(saved);
             }
-            File.Delete(saved);
+            // One locked or broken pin must not leave the rest themed. Its original is kept for another try.
+            catch (Exception e) { Log.Write($"restore pin: {e.GetType().Name} {e.HResult:X8}"); }
         }
     }
 

@@ -188,8 +188,9 @@ internal static class Ics
         return (parts[0].ToUpperInvariant(), parameters, line[(colon + 1)..]);
     }
 
-    private static string Unescape(string value) =>
-        value.Replace("\\\\", "\u0001").Replace("\\n", " ").Replace("\\N", " ").Replace("\\,", ",").Replace("\\;", ";").Replace("\u0001", "\\").Trim();
+    // Anyone can send an invitation: what it says is shown on one line, at a sensible length.
+    private static string Unescape(string value) => BluetoothDevices.Clean(
+        value.Replace("\\\\", "\u0001").Replace("\\n", " ").Replace("\\N", " ").Replace("\\,", ",").Replace("\\;", ";").Replace("\u0001", "\\"), 300).Trim();
 
     private static (DateTime Time, TimeZoneInfo Zone, bool AllDay)? Time(string value, Dictionary<string, string> parameters, TimeZoneInfo local)
     {
@@ -238,8 +239,8 @@ internal static class Ics
         // Rule parts we do not work out: better the first date alone than wrong ones.
         var unknown = rule.Keys.Any(k => k is "BYWEEKNO" or "BYYEARDAY" or "BYHOUR" or "BYMINUTE" or "BYSECOND");
         if (unknown || frequency is not ("DAILY" or "WEEKLY" or "MONTHLY" or "YEARLY")) { yield return e.Start; yield break; }
-        var every = int.TryParse(Get("INTERVAL"), out var i) && i > 0 ? Math.Min(i, 1000) : 1;
-        var count = int.TryParse(Get("COUNT"), out var c) && c > 0 ? c : int.MaxValue;
+        var every = int.TryParse(Get("INTERVAL"), System.Globalization.NumberStyles.AllowLeadingSign, System.Globalization.CultureInfo.InvariantCulture, out var i) && i > 0 ? Math.Min(i, 1000) : 1;
+        var count = int.TryParse(Get("COUNT"), System.Globalization.NumberStyles.AllowLeadingSign, System.Globalization.CultureInfo.InvariantCulture, out var c) && c > 0 ? c : int.MaxValue;
         var until = DateTime.MaxValue;
         if (Get("UNTIL") is { Length: > 0 } last && Time(last, new(), e.Zone) is var (limit, limitZone, limitDay))
             until = limitDay ? limit.AddDays(1).AddSeconds(-1)
@@ -247,7 +248,7 @@ internal static class Ics
 
         var days = new List<(int Nth, DayOfWeek Day)>();
         foreach (var d in Get("BYDAY").Split(',', StringSplitOptions.RemoveEmptyEntries))
-            if (d.Length >= 2 && Weekday(d[^2..]) is { } weekday && (int.TryParse(d[..^2], out var nth) ? nth : 0) is >= -53 and <= 53
+            if (d.Length >= 2 && Weekday(d[^2..]) is { } weekday && (int.TryParse(d[..^2], System.Globalization.NumberStyles.AllowLeadingSign, System.Globalization.CultureInfo.InvariantCulture, out var nth) ? nth : 0) is >= -53 and <= 53
                 && !days.Contains((nth, weekday)))
                 days.Add((nth, weekday));
         var dates = Numbers(Get("BYMONTHDAY"));
@@ -348,7 +349,7 @@ internal static class Ics
         n > 0 ? date.Day == n : date.Day == DateTime.DaysInMonth(date.Year, date.Month) + n + 1;
 
     private static List<int> Numbers(string list) =>
-        list.Split(',', StringSplitOptions.RemoveEmptyEntries).Select(x => int.TryParse(x, out var n) ? n : 0).Where(n => n is not 0 and >= -366 and <= 366).Distinct().ToList();
+        list.Split(',', StringSplitOptions.RemoveEmptyEntries).Select(x => int.TryParse(x, System.Globalization.NumberStyles.AllowLeadingSign, System.Globalization.CultureInfo.InvariantCulture, out var n) ? n : 0).Where(n => n is not 0 and >= -366 and <= 366).Distinct().ToList();
 
     private static DayOfWeek? Weekday(string code) => code switch
     {

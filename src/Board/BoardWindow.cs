@@ -72,14 +72,20 @@ internal sealed partial class BoardWindow : Window
 
         Content = _canvas;
         AllowDrop = true;
-        DragOver += (_, e) => { e.Effects = e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Link | DragDropEffects.Copy : DragDropEffects.None; e.Handled = true; };
-        Drop += (_, e) => { if (e.Data.GetData(DataFormats.FileDrop) is string[] files) AddFiles(files, e.GetPosition(_canvas)); };
+        DragOver += (_, e) => { e.Effects = e.Data.GetDataPresent(DataFormats.FileDrop) && !e.Data.GetDataPresent(Widgets.OwnDrag) ? DragDropEffects.Link | DragDropEffects.Copy : DragDropEffects.None; e.Handled = true; };
+        Drop += (_, e) => { if (!e.Data.GetDataPresent(Widgets.OwnDrag) && e.Data.GetData(DataFormats.FileDrop) is string[] files) AddFiles(files, e.GetPosition(_canvas)); };
 
         _dwell.Tick += (_, _) => { _dwell.Stop(); if (_dwellOn is not null && _tile is null && !Editing) Expand(_dwellOn); };
         _leave.Tick += (_, _) => { _leave.Stop(); if (!StillInUse()) Collapse(); };
         // Press and hold, as on a phone, to start editing.
         _hold.Tick += (_, _) => { _hold.Stop(); if (!_moved) { _held = true; SetEditing(true); } };
-        MouseMove += (_, e) => Move(e.GetPosition(_canvas));
+        MouseMove += (_, e) =>
+        {
+            // The button came up where this window was not told (over a menu opened mid-drag): let go,
+            // or the tile would follow the pointer around.
+            if (_tile is not null && !Simulating && e.StylusDevice is null && e.LeftButton != MouseButtonState.Pressed) { Abandon(); Rebuild(); Changed(); return; }
+            Move(e.GetPosition(_canvas));
+        };
         MouseLeftButtonUp += (_, e) => Release(e.GetPosition(_canvas));
         LostMouseCapture += (_, _) => { if (_tile is not null && !Simulating && Mouse.LeftButton != MouseButtonState.Pressed) Release(_from); };
         KeyDown += (_, e) =>
@@ -110,9 +116,26 @@ internal sealed partial class BoardWindow : Window
             level.Start(Dispatcher);
         };
 
+        if (display is null) WatchTimers(); // one watch, on the main screen, for every screen's timers
         if (display is not null) MoveTo(display);
         else if (DeskShelf.Display.Connected().FirstOrDefault(d => d.Primary) is { } primary) Follow(primary);
         else Reflow(SystemParameters.WorkArea);
+    }
+
+    private void WatchTimers()
+    {
+        var clock = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+        clock.Tick += (_, _) => RingTimers(Widgets.FocusNow());
+        clock.Start();
+        Closed += (_, _) => clock.Stop();
+    }
+
+    internal void RingTimers(DateTimeOffset now)
+    {
+        var rang = false;
+        foreach (var t in Board.AllTiles.SelectMany(WidgetStack.Cards).Where(t => t.Kind == "timer").ToList())
+            rang |= Widgets.FocusElapse(t, now);
+        if (rang) Changed();
     }
 
     private Display? _main; // the monitor the main screen's board was last laid on
@@ -250,7 +273,7 @@ internal sealed partial class BoardWindow : Window
         _target = null;
         _carried = null;
         if (_tile is not null && (!Board.Tiles.Contains(_tile) || (!_pulling && _tile.Page != Board.Page))) Abandon();
-        foreach (var gone in _widgets.Keys.Where(t => !Board.Tiles.Contains(t)).ToList()) _widgets.Remove(gone);
+        foreach (var gone in _widgets.Keys.Where(t => !KeepsWidget(t)).ToList()) _widgets.Remove(gone);
         var typing = System.Windows.Input.Keyboard.FocusedElement as TextBox;
         _canvas.Children.Clear();
         _views.Clear();
@@ -260,6 +283,7 @@ internal sealed partial class BoardWindow : Window
         _ghost.BorderBrush = Look.Dim;
         _canvas.Children.Add(_ghost);
         foreach (var t in Board.Tiles.Where(t => t.Page == Board.Page)) Add(t);
+        PlaceRemoval();
         if (typing is not null && _canvas.IsAncestorOf(typing)) typing.Focus(); // redrawn around someone typing
         AddPageDots();
         if (Editing && !Previewing) AddToolbar();
@@ -271,6 +295,12 @@ internal sealed partial class BoardWindow : Window
     // Lets go of a drag without moving anything.
     private void Abandon()
     {
+        // Never let go: it goes back, not on top of what is at its old spot on another page.
+        if (_tile is { } held && _moved && !_pulling && !_resizing && Board.Tiles.Contains(held))
+        {
+            held.Page = _fromPage;
+            if (!Board.Free(held, held.X, held.Y, held.W, held.H)) Board.Settle(held, held.X, held.Y); // pages or screen changed
+        }
         _tile = null;
         _turn.Stop();
         _hold.Stop();
@@ -311,9 +341,17 @@ internal sealed partial class BoardWindow : Window
             CaptureMouse();
             e.Handled = true;
         };
+        // Set up once per tile: Fill runs again and again, and must not add to these.
+        void Grip(double seen)
+        {
+            if (!Editing && (view.Child as Grid)?.Children.OfType<Border>().FirstOrDefault(b => Equals(b.Tag, "grip")) is { } grip) grip.Opacity = seen;
+        }
+        view.MouseEnter += (_, _) => Grip(1);
+        view.MouseLeave += (_, _) => Grip(0);
         view.MouseEnter += (_, e) => Rest(t, e.GetPosition(_canvas));
         view.MouseMove += (_, e) => Rest(t, e.GetPosition(_canvas));
         view.MouseLeave += (_, _) => Away(t);
+        view.MouseWheel += (_, e) => StackWheel(t, e);
         view.MouseRightButtonUp += (_, e) => { Menu(t, AppUnder(e.OriginalSource)); e.Handled = true; };
         _views[t] = view;
         _canvas.Children.Add(view);
@@ -338,8 +376,9 @@ internal sealed partial class BoardWindow : Window
 
     private FrameworkElement Widget(Tile t)
     {
+        if (t.Kind == WidgetStack.Kind) return StackFace(t);
         // What is typed into a note is already in its box: it must not bring a new box mid-word.
-        var key = (t.W, t.H, t.Kind + string.Join(";", t.Options.Where(o => t.Kind != "notes" || o.Key != "text").Select(o => o.Key + "=" + o.Value)) + string.Join(";", t.Blocks ?? new()), Look.Theme);
+        var key = (t.W, t.H, t.Kind + string.Join(";", t.Options.Where(o => !o.Key.StartsWith('_') && (t.Kind != "notes" || o.Key != "text")).Select(o => o.Key + "=" + o.Value)) + string.Join(";", t.Blocks ?? new()), Look.Theme);
         if (_widgets.TryGetValue(t, out var kept) && kept.Key == key)
         {
             (kept.Element.Parent as Panel)?.Children.Remove(kept.Element);
@@ -416,7 +455,7 @@ internal sealed partial class BoardWindow : Window
 
         if (Editing)
         {
-            var remove = Look.Button("−", () => { Board.Tiles.Remove(t); Rebuild(); Changed(); }, filled: true, radius: 11);
+            var remove = Look.Button("−", () => RemoveTile(t), filled: true, radius: 11);
             (remove.Width, remove.Height, remove.Padding) = (22, 22, new Thickness(0, 0, 0, 2));
             (remove.HorizontalAlignment, remove.VerticalAlignment, remove.Margin) = (HorizontalAlignment.Left, VerticalAlignment.Top, new Thickness(-7, -7, 0, 0));
             grid.Children.Add(remove);
@@ -430,11 +469,6 @@ internal sealed partial class BoardWindow : Window
                 BorderBrush = Editing ? Look.Ink : Look.Dim, BorderThickness = new Thickness(0, 0, 2, 2), CornerRadius = new CornerRadius(0, 0, 12, 0),
                 HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom, Cursor = Cursors.SizeNWSE, Opacity = Editing ? 1 : 0
             };
-            if (!Editing)
-            {
-                view.MouseEnter += (_, _) => grip.Opacity = 1;
-                view.MouseLeave += (_, _) => grip.Opacity = 0;
-            }
             grid.Children.Add(grip);
         }
         view.Child = grid;
@@ -603,7 +637,8 @@ internal sealed partial class BoardWindow : Window
         {
             var w = Math.Clamp((int)Math.Round((at.X - _origin.X + Look.Gap) / P), 1, 6);
             var h = Math.Clamp((int)Math.Round((at.Y - _origin.Y + Look.Gap) / P), 1, 5);
-            if (Widgets.Find(_tile.Kind) is { } kind) (w, h) = kind.Sizes.OrderBy(s => Math.Abs(s.W - w) + Math.Abs(s.H - h)).First();
+            if (_tile.Kind == WidgetStack.Kind) (w, h) = WidgetStack.Sizes(_tile).OrderBy(s => Math.Abs(s.W - w) + Math.Abs(s.H - h)).First();
+            else if (Widgets.Find(_tile.Kind) is { } kind) (w, h) = kind.Sizes.OrderBy(s => Math.Abs(s.W - w) + Math.Abs(s.H - h)).First();
             if (w != _tile.W || h != _tile.H) Resize(_tile, w, h);
             return;
         }
@@ -633,7 +668,8 @@ internal sealed partial class BoardWindow : Window
         Canvas.SetTop(view, y);
         Look.Aim(view.Background, _place.X + x, _place.Y + y, view.Width, view.Height, _monitor);
 
-        var target = _tile.Kind == "apps" ? TargetAt(_tile, at) : null;
+        // An app dropped on apps makes a folder; a widget dropped on a widget of its size makes a stack.
+        var target = _tile.Kind == "apps" ? TargetAt(_tile, at) : StackTargetAt(_tile, at);
         if (target != _target)
         {
             if (_target is not null) Highlight(_target, false);
@@ -675,7 +711,7 @@ internal sealed partial class BoardWindow : Window
     // What clicking a widget's background does, for widgets that have such a thing.
     internal void Face(Tile t)
     {
-        if (_widgets.TryGetValue(t, out var made) && made.Element.Tag is Action click) click();
+        if (_widgets.TryGetValue(WidgetStack.Shown(t) ?? t, out var made) && made.Element.Tag is Action click) click();
     }
 
     public void Release(Point at)
@@ -716,6 +752,12 @@ internal sealed partial class BoardWindow : Window
             if (into is not null) Board.Merge(new Tile { Apps = { app! } }, into);
             else Board.Put(new Tile { Apps = { app! }, Page = Board.Page }, column, row);
             Rebuild();
+        }
+        else if (target is not null && t.Kind != "apps")
+        {
+            if (JoinStack(t, target)) Notify("Stacked. Scroll over it to flip; right-click to unstack.");
+            else Rebuild();
+            return;
         }
         else if (target is not null)
         {
@@ -764,7 +806,7 @@ internal sealed partial class BoardWindow : Window
         // Windows can take a while to start something; wait for it somewhere else.
         var starter = new Thread(() =>
         {
-            try { Process.Start(new ProcessStartInfo(app) { UseShellExecute = true, Verb = asAdmin ? "runas" : "" }); }
+            try { Process.Start(new ProcessStartInfo(Opening.AsOpened(app)) { UseShellExecute = true, Verb = asAdmin ? "runas" : "" }); }
             catch (Exception e)
             {
                 var code = (e as System.ComponentModel.Win32Exception)?.NativeErrorCode;
