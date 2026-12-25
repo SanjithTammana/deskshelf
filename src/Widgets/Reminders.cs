@@ -62,6 +62,7 @@ internal static partial class Widgets
         void Draw()
         {
             undoButton.IsEnabled = undo is { Text.Length: > 0 } && items.Count < ReminderLimit;
+            undoButton.Visibility = undoButton.IsEnabled ? Visibility.Visible : Visibility.Hidden; // hidden, so the header stays put
             status.Text = items.Count >= ReminderLimit ? "List is full" : items.Count == 0 ? "No reminders" : "";
             status.Visibility = status.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         }
