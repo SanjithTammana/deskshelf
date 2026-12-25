@@ -18,6 +18,10 @@ public sealed class Tile
     public int[]? Home { get; set; } // x, y, page, width and height on the usual screen, while a smaller one has moved it
     public Dictionary<string, string> Options { get; set; } = new();
     public List<Block>? Blocks { get; set; } // what a widget built by hand is made of
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public List<Tile>? Cards { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public int ActiveCard { get; set; }
 }
 
 /// <summary>One piece of a hand-built widget, placed on its grid of half tiles.</summary>
@@ -88,10 +92,36 @@ public sealed class Board
 
     public const int MostPages = 12;
 
+    private object?[]? _pageMarks;
+
+    internal object MarkPage(int page)
+    {
+        _pageMarks ??= new object?[MostPages];
+        return _pageMarks[page] ??= new object();
+    }
+
+    internal int PageOf(object mark)
+    {
+        var page = _pageMarks is null ? -1 : Array.IndexOf(_pageMarks, mark);
+        return page < Pages ? page : -1;
+    }
+
+    internal void ForgetMissingPages()
+    {
+        if (_pageMarks is not null && Pages < MostPages) Array.Clear(_pageMarks, Pages, MostPages - Pages);
+    }
+
     /// <summary>Drops pages with nothing on them, keeping the person on the page they were looking at.</summary>
     public bool Compact()
     {
         var used = Tiles.Select(t => t.Page).Distinct().OrderBy(p => p).ToList();
+        if (_pageMarks is { } marks)
+        {
+            var kept = new object?[MostPages];
+            if (used.Count == 0) kept[0] = marks[0];
+            else for (var i = 0; i < used.Count; i++) kept[i] = marks[used[i]];
+            _pageMarks = kept;
+        }
         var shown = Math.Max(0, used.Count(p => p <= Page) - 1);
         var changed = shown != Page;
         foreach (var t in Tiles)
@@ -309,9 +339,11 @@ public sealed class Board
     }
 
     // Values no DeskShelf would write (hand edits, another version) are put back in range.
-    private void Repair()
+    private void Repair(HashSet<string>? ids = null)
     {
         Tiles ??= new();
+        ids ??= Tiles.Concat(Screens?.Values.SelectMany(s => s?.Tiles ?? new()) ?? Enumerable.Empty<Tile>())
+            .Where(t => !string.IsNullOrWhiteSpace(t?.Id)).Select(t => t.Id).ToHashSet(StringComparer.Ordinal);
         Seen ??= new();
         Installed ??= new();
         Names ??= new(StringComparer.OrdinalIgnoreCase);
@@ -340,6 +372,20 @@ public sealed class Board
             t.Page = Math.Clamp(t.Page, 0, MostPages - 1);
             if (t.Home is { Length: < 2 }) t.Home = null;
         }
+        for (var i = Tiles.Count - 1; i >= 0; i--)
+        {
+            var t = Tiles[i];
+            if (t.Kind == WidgetStack.Kind)
+            {
+                if (WidgetStack.Repair(t, ids) is { } repaired) Tiles[i] = repaired;
+                else Tiles.RemoveAt(i);
+            }
+            else
+            {
+                t.Cards = null;
+                t.ActiveCard = 0;
+            }
+        }
         Tiles.RemoveAll(t => t.Kind == "apps" && t.Apps.Count == 0);
         Page = Math.Clamp(Page, 0, Tiles.Count == 0 ? 0 : Tiles.Max(t => t.Page));
 
@@ -348,7 +394,7 @@ public sealed class Board
         {
             layout.Model ??= "";
             var view = new Board { Tiles = layout.Tiles ?? new(), Page = layout.Page };
-            view.Repair(); // the same rules as for the main screen's tiles
+            view.Repair(ids); // the same rules as for the main screen's tiles
             (layout.Tiles, layout.Page) = (view.Tiles, view.Page);
         }
     }
