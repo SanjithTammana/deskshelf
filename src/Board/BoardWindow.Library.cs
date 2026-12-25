@@ -205,6 +205,8 @@ internal sealed partial class BoardWindow
 
     internal void AddTheme(Theme theme)
     {
+        // Themes are the main screen's: another screen's board has no list of its own to keep one in.
+        if (_display is not null && Screens is { } all) { CloseOverlay(); all.Main.AddTheme(theme); return; }
         var made = theme with { Custom = true, Name = FreeName(theme.Name) };
         Board.MyThemes.Add(made);
         Changed();

@@ -1,0 +1,33 @@
+name: library guard
+
+# A library contribution changes library items and nothing else. This runs as written on the main
+# branch, whatever the pull request says, so it must never check out or run anything from it.
+on:
+  pull_request_target:
+    paths: ["gallery/**"]
+
+permissions:
+  pull-requests: read
+
+jobs:
+  only-library-items:
+    if: github.event.pull_request.author_association != 'OWNER'
+    runs-on: ubuntu-latest
+    steps:
+      - name: List the changed files
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          COUNT: ${{ github.event.pull_request.changed_files }}
+        run: |
+          set -euo pipefail
+          if [ "$COUNT" -gt 200 ]; then echo "Too many files for a library contribution"; exit 1; fi
+          files=$(gh api --paginate "repos/$REPO/pulls/$PR/files" --jq '.[] | .filename, (.previous_filename // empty)')
+          other=$(printf '%s\n' "$files" | grep -Ev '^gallery/(themes/[^/]+\.json|widgets/[^/]+\.json|index\.json)$' || true)
+          if [ -n "$other" ]; then
+            echo "Only themes, widgets and the list may change. Also changed:"
+            printf '%s\n' "$other"
+            exit 1
+          fi

@@ -311,8 +311,9 @@ internal sealed partial class BoardWindow
 
     private bool RestoreRemoval(Removal removal)
     {
-        var page = Board.PageOf(removal.Page);
-        if (page < 0 || removal.Screen != RemovalScreen) return false;
+        if (removal.Screen != RemovalScreen) return false;
+        // Its page may be gone, left empty by this very removal: then it comes back on a new one at the end.
+        var page = Board.PageOf(removal.Page) is var kept and >= 0 ? kept : Board.Pages;
         var replaced = removal.Replacements.Select(r => r.Tile).ToHashSet();
         foreach (var (next, apps, cards) in removal.Replacements)
         {
@@ -328,13 +329,14 @@ internal sealed partial class BoardWindow
         // Find a place as if the split tiles were already gone, but keep them if the old tile will not fit.
         var room = new Board { Columns = Board.Columns, Rows = Board.Rows, Tiles = Board.Tiles.Where(t => !replaced.Contains(t)).ToList() };
         var probe = new Tile { W = tile.W, H = tile.H };
-        foreach (var candidate in Enumerable.Range(0, Board.Pages).OrderBy(p => Math.Abs(p - page)))
+        foreach (var candidate in Enumerable.Range(0, Math.Min(Board.Pages + 1, Board.MostPages)).OrderBy(p => Math.Abs(p - page)).ThenByDescending(p => p))
         {
             probe.Page = candidate;
             if (room.Nearest(probe, tile.X, tile.Y) is not var (x, y)) continue;
             Board.Tiles.RemoveAll(replaced.Contains);
             (tile.X, tile.Y, tile.Page, tile.Home) = (x, y, candidate, null);
             Board.Tiles.Add(tile);
+            Board.Page = candidate; // shown, so that it is seen to be back
             return true;
         }
         return false;

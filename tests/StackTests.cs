@@ -91,7 +91,21 @@ internal static class StackTests
             window.AddPage();
             window.UndoRemoval();
             window.UndoRemoval();
-            check(model.Tiles.Count == 0, "undo does not restore to a recreated page with the same number");
+            check(model.Tiles.Count == 2, "undo still brings tiles back after their page was tidied away");
+
+            model.Tiles.Clear();
+            model.Page = 0;
+            var home = model.Put(Card("notes"), 0, 0);
+            var alone = model.Put(Card("clock"), 0, 0);
+            alone.Page = model.Page = 1;
+            window.Rebuild();
+            window.RemoveTile(alone);
+            window.MoveToPage(home, 0); // tidies the emptied page away
+            window.UndoRemoval();
+            check(alone.Page == 1 && model.Page == 1 && model.Tiles.Contains(alone), "undo brings back the only tile of a page that is gone, and shows it");
+            model.Tiles.Clear();
+            model.Page = 0;
+            window.Rebuild();
 
             var one = new Tile { Kind = WidgetStack.Kind, Cards = new() { Card() }, Page = model.Page, W = 2 };
             model.Tiles.Add(one);

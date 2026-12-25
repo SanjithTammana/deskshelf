@@ -1,7 +1,8 @@
 name: library
 
 # Checks what is offered to the community library. The checker is built from the branch being merged
-# into, so a pull request cannot loosen the rules it is judged by.
+# into. A pull request can still edit this file, so library-guard.yml, which it cannot edit, fails any
+# contribution that touches more than library items.
 on:
   pull_request:
     paths: ["gallery/**"]

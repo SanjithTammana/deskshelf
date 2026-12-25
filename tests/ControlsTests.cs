@@ -76,6 +76,8 @@ internal static class ControlsTests
             element.RaiseEvent(new RoutedEventArgs(FrameworkElement.UnloadedEvent));
             open.Remove(element);
             await Task.Delay(50);
+            // What the app queued behind the unload has run, however busy the machine is.
+            await element.Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.ContextIdle);
         }
         void Settle(FrameworkElement element)
         {
