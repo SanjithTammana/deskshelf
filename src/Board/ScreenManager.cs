@@ -137,7 +137,8 @@ internal sealed class ScreenManager
         Notice();
     }
 
-    private HashSet<string> Ids() => Board.AllTiles.Select(t => t.Id).ToHashSet(StringComparer.Ordinal);
+    private HashSet<string> Ids() => Board.AllTiles.Select(t => t.Id)
+        .Concat(_windows.Values.Prepend(_main).SelectMany(w => w.Undoable)).ToHashSet(StringComparer.Ordinal);
 
     private void Notice()
     {

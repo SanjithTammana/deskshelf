@@ -72,6 +72,7 @@ internal sealed class PairingView : IDisposable
         {
             var now = await BluetoothDevices.Read().WaitAsync(Widgets.Patience);
             var back = _on == false && now.On == true; // the search stops with the radio
+            if (_failed) _status = ""; // it can be listed again
             (_paired, _on, _failed) = (now.Paired, now.On, false);
             if (now.On != true) _found = _latest = Array.Empty<BtDevice>();
             if (back && !_closed) Search();
@@ -80,6 +81,7 @@ internal sealed class PairingView : IDisposable
         {
             if (!_failed) Failed(e, "Windows could not list your devices.");
             _failed = true;
+            _paired = _found = _latest = Array.Empty<BtDevice>(); // what was there a while ago is not offered as there now
         }
         (_reading, _listed) = (false, true);
         if (was != (_on, _failed, _listed, Listing(_paired))) Draw(); // else the buttons stay as they are
@@ -166,8 +168,9 @@ internal sealed class PairingView : IDisposable
         if (_on == false) Add(Wrapped("Bluetooth is off.", 10, Look.Dim));
         else if (!_listed) Add(Wrapped("Looking…", 10, Look.Dim)); // not before the list above is in, which would push them down
         else if (_failed) { }
+        else if (_on is null) Add(Wrapped("This computer has no Bluetooth.", 10, Look.Dim));
         else if (_found.Count == 0) Add(Wrapped("Looking… put your device in pairing mode and keep it close.", 10, Look.Dim));
-        foreach (var device in _listed ? _found : Array.Empty<BtDevice>()) Add(Line(device.Name, "Pair", () => Pair(device)));
+        foreach (var device in _listed && _on != false ? _found : Array.Empty<BtDevice>()) Add(Line(device.Name, "Pair", () => Pair(device)));
     }
 
     private void Question(BtAsk ask)

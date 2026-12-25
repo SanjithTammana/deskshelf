@@ -73,8 +73,20 @@ internal static class Wallpaper
 
     private static BitmapImage Load(string file)
     {
+        var (wide, tall) = (0, 0);
+        using (var header = File.OpenRead(file))
+        {
+            var frame = BitmapDecoder.Create(header, BitmapCreateOptions.DelayCreation | BitmapCreateOptions.IgnoreColorProfile, BitmapCacheOption.None).Frames[0];
+            (wide, tall) = (frame.PixelWidth, frame.PixelHeight);
+        }
         var image = new BitmapImage();
         image.BeginInit();
+        // A huge picture would take a great deal of memory at every start. It is made smaller only as far as
+        // it still covers a large screen, so a panorama stays sharp, and never past forty million pixels.
+        var scale = Math.Min(1, Math.Max(5120.0 / wide, 2880.0 / tall));
+        var pixels = (double)wide * tall;
+        if (pixels * scale * scale > 40_000_000) scale = Math.Sqrt(40_000_000 / pixels);
+        if (scale < 1) image.DecodePixelWidth = Math.Max(1, (int)(wide * scale));
         image.CacheOption = BitmapCacheOption.OnLoad;
         image.CreateOptions = BitmapCreateOptions.IgnoreImageCache;
         image.UriSource = new Uri(file);

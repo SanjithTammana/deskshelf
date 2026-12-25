@@ -62,7 +62,11 @@ internal static class Icons
             result = BitmapSource.Create(want, want, 96 * Scale, 96 * Scale, PixelFormats.Pbgra32, null, small, want * 4);
         }
         result.Freeze();
-        lock (Cache) return Cache[key] = result;
+        lock (Cache)
+        {
+            if (Cache.Count >= 600) Cache.Clear(); // every colour tried adds a set: not for ever
+            return Cache[key] = result;
+        }
     }
 
     // A plain ring, for an app whose icon cannot be read.

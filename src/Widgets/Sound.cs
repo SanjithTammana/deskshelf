@@ -12,13 +12,18 @@ internal sealed record SoundState(string? Current, double Level, bool Muted, IRe
 internal sealed class Lane
 {
     private Task _last = Task.CompletedTask;
+    private int _waiting;
 
     public Task<T> Run<T>(Func<T> work)
     {
         lock (this)
         {
+            // Behind a driver that has hung for hours there must not be an ever longer queue.
+            if (Volatile.Read(ref _waiting) >= 8) return Task.FromException<T>(new TimeoutException());
+            Interlocked.Increment(ref _waiting);
             var next = _last.ContinueWith(_ => work(), CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default);
             next.ContinueWith(t => _ = t.Exception, TaskContinuationOptions.OnlyOnFaulted); // the caller may have given up
+            next.ContinueWith(_ => Interlocked.Decrement(ref _waiting), TaskContinuationOptions.ExecuteSynchronously);
             _last = next;
             return next;
         }

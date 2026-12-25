@@ -236,6 +236,10 @@ internal sealed partial class BoardWindow
     private Border? _removalNote;
     private string? RemovalScreen => (_display ?? _main)?.Id;
 
+    /// <summary>Removed tiles that Undo can still bring back: their taskbar pins stay until it cannot.</summary>
+    internal IEnumerable<string> Undoable => _removals.Where(r => r.Until > Environment.TickCount64)
+        .SelectMany(r => (r.Tile.Cards ?? new()).Prepend(r.Tile)).Select(t => t.Id);
+
     private Removal Remember(Tile tile, string words) => new(tile, Board.MarkPage(tile.Page), RemovalScreen, words);
 
     private void FinishRemoval()
@@ -252,7 +256,8 @@ internal sealed partial class BoardWindow
         {
             _removalClock = new DispatcherTimer();
             _removalClock.Tick += (_, _) => ShowRemoval();
-            Closed += (_, _) => { _removalClock.Stop(); _removals.Clear(); _removalNote = null; };
+            // Closed inside the undo window, the removal stands: say so, or its pin is never dropped.
+            Closed += (_, _) => { _removalClock.Stop(); _removals.Clear(); _removalNote = null; Saved?.Invoke(); };
         }
         FinishRemoval();
         ShowRemoval();
@@ -274,7 +279,7 @@ internal sealed partial class BoardWindow
         if (_removalNote is not null) _canvas.Children.Remove(_removalNote);
         _removalNote = null;
         var now = Environment.TickCount64;
-        _removals.RemoveAll(r => r.Until <= now);
+        if (_removals.RemoveAll(r => r.Until <= now) > 0) Changed(); // now their pins can go
         if (_removals.Count == 0) return;
         var last = _removals[^1];
         var row = new StackPanel { Orientation = Orientation.Horizontal };
@@ -304,7 +309,7 @@ internal sealed partial class BoardWindow
         if (removal.Until > Environment.TickCount64)
         {
             if (RestoreRemoval(removal)) FinishRemoval();
-            else Notify("There is no place to undo that removal.");
+            else { Notify("There is no place to undo that removal."); Changed(); }
         }
         ShowRemoval();
     }

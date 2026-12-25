@@ -45,6 +45,8 @@ internal static class WidgetStack
         var stack = new Tile { Kind = Kind, Cards = cards, ActiveCard = Math.Max(0, shown is null ? -1 : cards.IndexOf(shown)) };
         if (at.Kind == Kind) stack.Id = at.Id;
         PlaceLike(stack, at);
+        // The size it had on the big screen is only worth going back to if every card has it.
+        if (stack.Home is [_, _, _, var wide, var tall] && !Common(cards).Contains((wide, tall))) stack.Home = null;
         SizeCards(stack);
         return stack;
     }

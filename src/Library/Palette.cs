@@ -16,6 +16,8 @@ internal static class Palette
             // Only the header is read first, so a picture claiming to be enormous is turned away unopened.
             var frame = BitmapDecoder.Create(file, BitmapCreateOptions.DelayCreation | BitmapCreateOptions.IgnoreColorProfile, BitmapCacheOption.None).Frames[0];
             if ((long)frame.PixelWidth * frame.PixelHeight > 120_000_000) return null;
+            // Before decoding: a sliver a pixel wide scaled up to 64 would be billions of pixels.
+            if (frame.PixelWidth > frame.PixelHeight * 40L || frame.PixelHeight > frame.PixelWidth * 40L) return null;
             file.Position = 0;
             var small = new BitmapImage();
             small.BeginInit();

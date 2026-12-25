@@ -23,6 +23,7 @@ internal sealed partial class BoardWindow
     private List<Listed>? _library;
     private Shared? _chosen;
     private Theme? _pictured; // from a picture on this computer, which a shared theme could not name
+    private int _picked; // the latest choice wins over one that is slower to arrive
 
     public void ShowLibrary(string type)
     {
@@ -52,7 +53,7 @@ internal sealed partial class BoardWindow
 
     internal async Task Choose(Listed listed)
     {
-        var mine = _asked;
+        var (mine, panel) = (++_picked, _asked);
         Shared? item = null;
         var problem = "";
         try { (item, problem) = await Library.Get(listed); }
@@ -61,13 +62,14 @@ internal sealed partial class BoardWindow
             Log.Write($"library: {e.GetType().Name} {e.HResult:X8}");
             problem = "The item could not be fetched.";
         }
-        if (mine != _asked) return;
+        if (mine != _picked || panel != _asked) return;
         (_chosen, _pictured, _libraryNote) = (item, null, item is null ? $"{listed.Name} was turned away: {problem}" : "");
         ShowOverlay();
     }
 
     internal void PasteShared()
     {
+        _picked++;
         var text = ReadClipboard().Trim();
         // Assistants often wrap their answer in a code block.
         if (text.StartsWith("```", StringComparison.Ordinal) && text.IndexOf('\n') is var line and > 0)
@@ -77,18 +79,22 @@ internal sealed partial class BoardWindow
         }
         var (item, problem) = text.Length == 0 ? (null, "there is no text on the clipboard") : Library.Read(text.Trim());
         (_chosen, _pictured) = (item, null);
-        if (item is not null) _libraryType = item.Type;
         _libraryNote = item is null ? $"Not added: {problem}" : "";
+        if (item is not null && item.Type != _libraryType)
+        {
+            (_libraryType, _library) = (item.Type, null); // the list behind it is of the other kind
+            _ = LoadLibrary();
+        }
         ShowOverlay();
     }
 
     internal async Task FromPicture(string path)
     {
-        var mine = _asked;
+        var (mine, panel) = (++_picked, _asked);
         _libraryNote = "Reading the picture…";
         ShowOverlay();
         var theme = await Task.Run(() => Palette.FromFile(path));
-        if (mine != _asked) return;
+        if (mine != _picked || panel != _asked) return;
         (_chosen, _pictured) = (null, theme);
         _libraryNote = theme is null ? "That picture could not be read." : "";
         ShowOverlay();
@@ -176,7 +182,7 @@ internal sealed partial class BoardWindow
         // The address stands on its own line, with none of the contributor's words beside it.
         foreach (var url in item.Blocks.Where(b => b.Source == "button").Select(b => b.Url).Distinct()) Line($"A button opens {url}");
         foreach (var app in item.Blocks.Where(b => b.Source == "app").Select(b => b.App).Distinct(StringComparer.OrdinalIgnoreCase))
-            Line($"Lists what {app} has open and its recent files, on this computer only");
+            Line($"Shows what this computer knows about {app}: what it has open, recent files and projects, and its use. Nothing is sent");
         box.Children.Add(Add("Add widget", () => AddWidget("custom", item.W, item.H, new() { ["name"] = item.Name }, blocks)));
         return box;
 
@@ -208,9 +214,8 @@ internal sealed partial class BoardWindow
         // Themes are the main screen's: another screen's board has no list of its own to keep one in.
         if (_display is not null && Screens is { } all) { CloseOverlay(); all.Main.AddTheme(theme); return; }
         var made = theme with { Custom = true, Name = FreeName(theme.Name) };
+        ShowThemes(); // with Keep and Cancel, as for any other change of look; notes what Cancel goes back to
         Board.MyThemes.Add(made);
-        Changed();
-        ShowThemes(); // with Keep and Cancel, as for any other change of look
         SetTheme(made with { });
     }
 
@@ -270,7 +275,18 @@ internal sealed partial class BoardWindow
 
     internal void ShareWidget(Tile t)
     {
-        var (json, problem) = Library.Write(t, Widgets.Option(t, "name", "My widget"), "Your name here", path => Board.Names.GetValueOrDefault(path) ?? Board.Stem(path));
+        // What is shared is what is on show: pieces with no place at this size stay here.
+        var shown = t.Kind != "custom" ? t : new Tile
+        {
+            Kind = t.Kind, W = t.W, H = t.H, Options = t.Options,
+            Blocks = Widgets.Seated(t).Select(p =>
+            {
+                var b = Copy(p.Block);
+                (b.X, b.Y, b.W, b.H) = (p.At.X, p.At.Y, p.At.Width, p.At.Height);
+                return b;
+            }).ToList()
+        };
+        var (json, problem) = Library.Write(shown, Widgets.Option(t, "name", "My widget"), "Your name here", path => Board.Names.GetValueOrDefault(path) ?? Board.Stem(path));
         if (json is not null) WriteClipboard(json);
         Notify(json is null ? problem : ShareHint);
     }

@@ -125,7 +125,9 @@ internal static partial class Widgets
 
     private static FrameworkElement ItemRow(Item row, int width)
     {
-        var line = new DockPanel { Height = 19, Background = Brushes.Transparent, ToolTip = row.Label };
+        var label = BluetoothDevices.Clean(row.Label, 200); // a file or project name can hold anything
+        // What a click opens is on show before it is made.
+        var line = new DockPanel { Height = 19, Background = Brushes.Transparent, ToolTip = row.Tap?.Open is { Length: > 0 } to ? $"{label}\n{BluetoothDevices.Clean(to, 2000)}" : label };
         if (row.Value.Length > 0 && width > 1)
         {
             var value = Look.Text(row.Value, 9.5, Look.Dim);
@@ -135,7 +137,7 @@ internal static partial class Widgets
         }
         if (row.Live)
             line.Children.Add(new System.Windows.Shapes.Ellipse { Width = 6, Height = 6, Fill = Look.Red, Margin = new Thickness(0, 0, 5, 0), VerticalAlignment = VerticalAlignment.Center });
-        line.Children.Add(Look.Text(row.Label, 10));
+        line.Children.Add(Look.Text(label, 10));
         if (row.Tap is { } tap) Click(line, () => Do(tap));
         return line;
     }

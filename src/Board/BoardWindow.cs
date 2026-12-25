@@ -79,7 +79,13 @@ internal sealed partial class BoardWindow : Window
         _leave.Tick += (_, _) => { _leave.Stop(); if (!StillInUse()) Collapse(); };
         // Press and hold, as on a phone, to start editing.
         _hold.Tick += (_, _) => { _hold.Stop(); if (!_moved) { _held = true; SetEditing(true); } };
-        MouseMove += (_, e) => Move(e.GetPosition(_canvas));
+        MouseMove += (_, e) =>
+        {
+            // The button came up where this window was not told (over a menu opened mid-drag): let go,
+            // or the tile would follow the pointer around.
+            if (_tile is not null && !Simulating && e.StylusDevice is null && e.LeftButton != MouseButtonState.Pressed) { Abandon(); Rebuild(); Changed(); return; }
+            Move(e.GetPosition(_canvas));
+        };
         MouseLeftButtonUp += (_, e) => Release(e.GetPosition(_canvas));
         LostMouseCapture += (_, _) => { if (_tile is not null && !Simulating && Mouse.LeftButton != MouseButtonState.Pressed) Release(_from); };
         KeyDown += (_, e) =>
@@ -289,6 +295,12 @@ internal sealed partial class BoardWindow : Window
     // Lets go of a drag without moving anything.
     private void Abandon()
     {
+        // Never let go: it goes back, not on top of what is at its old spot on another page.
+        if (_tile is { } held && _moved && !_pulling && !_resizing && Board.Tiles.Contains(held))
+        {
+            held.Page = _fromPage;
+            if (!Board.Free(held, held.X, held.Y, held.W, held.H)) Board.Settle(held, held.X, held.Y); // pages or screen changed
+        }
         _tile = null;
         _turn.Stop();
         _hold.Stop();
@@ -329,6 +341,13 @@ internal sealed partial class BoardWindow : Window
             CaptureMouse();
             e.Handled = true;
         };
+        // Set up once per tile: Fill runs again and again, and must not add to these.
+        void Grip(double seen)
+        {
+            if (!Editing && (view.Child as Grid)?.Children.OfType<Border>().FirstOrDefault(b => Equals(b.Tag, "grip")) is { } grip) grip.Opacity = seen;
+        }
+        view.MouseEnter += (_, _) => Grip(1);
+        view.MouseLeave += (_, _) => Grip(0);
         view.MouseEnter += (_, e) => Rest(t, e.GetPosition(_canvas));
         view.MouseMove += (_, e) => Rest(t, e.GetPosition(_canvas));
         view.MouseLeave += (_, _) => Away(t);
@@ -450,11 +469,6 @@ internal sealed partial class BoardWindow : Window
                 BorderBrush = Editing ? Look.Ink : Look.Dim, BorderThickness = new Thickness(0, 0, 2, 2), CornerRadius = new CornerRadius(0, 0, 12, 0),
                 HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom, Cursor = Cursors.SizeNWSE, Opacity = Editing ? 1 : 0
             };
-            if (!Editing)
-            {
-                view.MouseEnter += (_, _) => grip.Opacity = 1;
-                view.MouseLeave += (_, _) => grip.Opacity = 0;
-            }
             grid.Children.Add(grip);
         }
         view.Child = grid;
@@ -792,7 +806,7 @@ internal sealed partial class BoardWindow : Window
         // Windows can take a while to start something; wait for it somewhere else.
         var starter = new Thread(() =>
         {
-            try { Process.Start(new ProcessStartInfo(app) { UseShellExecute = true, Verb = asAdmin ? "runas" : "" }); }
+            try { Process.Start(new ProcessStartInfo(Opening.AsOpened(app)) { UseShellExecute = true, Verb = asAdmin ? "runas" : "" }); }
             catch (Exception e)
             {
                 var code = (e as System.ComponentModel.Win32Exception)?.NativeErrorCode;

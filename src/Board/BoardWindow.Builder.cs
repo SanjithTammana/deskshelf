@@ -16,6 +16,8 @@ internal sealed partial class BoardWindow
         public string Find = "";
         public readonly Dictionary<string, Content?> Data = new();
         public List<Block> Spare = new();     // set aside by a smaller size, back when there is room again
+        // Where each piece pulled inside a smaller size really is, and where it was pulled to.
+        public readonly Dictionary<Block, (Int32Rect Really, Int32Rect Shown)> Was = new(ReferenceEqualityComparer.Instance);
         public int Round;                     // the app list on show; icons still loading for an older one stop
         public Grid Canvas = null!;
         public StackPanel Pieces = null!;
@@ -36,6 +38,7 @@ internal sealed partial class BoardWindow
                 Blocks = (existing?.Blocks ?? new()).Select(Copy).ToList()
             }
         };
+        SetAside(); // made smaller on the desktop, some pieces have no place until there is room
         Sheet(BuilderSheet);
         foreach (var source in _draft.Tile.Blocks!.Select(b => b.Source).Distinct().ToList()) _ = Load(source);
     }
@@ -115,8 +118,17 @@ internal sealed partial class BoardWindow
         if (_draft is null) return;
         var tile = _draft.Tile;
         (tile.W, tile.H) = (w, h);
+        SetAside();
+        ShowOverlay();
+    }
+
+    private void SetAside()
+    {
+        if (_draft is null) return;
+        var tile = _draft.Tile;
+        var (w, h) = (tile.W, tile.H);
         // Blocks are pulled inside; one that then has no room of its own waits for a size that has.
-        var blocks = tile.Blocks!.Concat(_draft.Spare).ToList();
+        var blocks = tile.Blocks!.Select(Unpulled).Concat(_draft.Spare).ToList();
         tile.Blocks!.Clear();
         _draft.Spare = new();
         foreach (var b in blocks)
@@ -124,10 +136,24 @@ internal sealed partial class BoardWindow
             var c = Copy(b);
             (c.W, c.H) = (Math.Min(c.W, w * 2), Math.Min(c.H, h * 2));
             (c.X, c.Y) = (Math.Min(c.X, w * 2 - c.W), Math.Min(c.Y, h * 2 - c.H));
-            if (FreeAt(c, c.X, c.Y, c.W, c.H)) tile.Blocks.Add(c);
+            if (FreeAt(c, c.X, c.Y, c.W, c.H))
+            {
+                tile.Blocks.Add(c);
+                _draft.Was[c] = (At(b), At(c));
+            }
             else _draft.Spare.Add(b);
         }
-        ShowOverlay();
+    }
+
+    private static Int32Rect At(Block b) => new(b.X, b.Y, b.W, b.H);
+
+    // A piece left where it was pulled to goes back to where it really is; one the person moved stays moved.
+    private Block Unpulled(Block b)
+    {
+        if (_draft is null || !_draft.Was.TryGetValue(b, out var was) || was.Shown != At(b)) return b;
+        var real = Copy(b);
+        (real.X, real.Y, real.W, real.H) = (was.Really.X, was.Really.Y, was.Really.Width, was.Really.Height);
+        return real;
     }
 
     // Where the widget cannot go at its size, the builder stays open with everything in it.
@@ -135,6 +161,8 @@ internal sealed partial class BoardWindow
     {
         if (_draft is not { } draft) return;
         var (made, existing) = (draft.Tile, draft.Existing);
+        // Pieces with no place at this size are kept with the widget, as they are when it is shrunk on the desktop.
+        var kept = made.Blocks!.Select(Unpulled).Concat(draft.Spare).ToList();
         if (existing is null || !Board.Tiles.Contains(existing))
         {
             if (Board.Nearest(new Tile { W = made.W, H = made.H, Page = Board.Page }, (Board.Columns - made.W) / 2.0, 0) is null)
@@ -143,7 +171,7 @@ internal sealed partial class BoardWindow
                 return;
             }
             _draft = null;
-            AddWidget("custom", made.W, made.H, blocks: made.Blocks);
+            AddWidget("custom", made.W, made.H, blocks: kept);
             return;
         }
         if ((existing.W, existing.H) != (made.W, made.H) && !Resize(existing, made.W, made.H))
@@ -152,7 +180,7 @@ internal sealed partial class BoardWindow
             return;
         }
         CloseOverlay();
-        existing.Blocks = made.Blocks;
+        existing.Blocks = kept;
         Rebuild();
         Changed();
     }

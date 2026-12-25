@@ -136,7 +136,7 @@ internal static class LibraryTests
         window.AddTheme(Library.Read(Theme()).Item!.Theme!);
         check(window.Board.Theme.Name == "Calm" && window.Board.Held is not null, "an added theme is previewed, to keep or cancel");
         window.CloseOverlay();
-        check(window.Board.Theme.Name != "Calm", "and cancelling puts the look back");
+        check(window.Board.Theme.Name != "Calm" && window.Board.MyThemes.Count == 0, "and cancelling puts the look back, and keeps nothing of it");
 
         var missing = window.Blocks(Library.Read(Widget("{\"source\":\"app\",\"app\":\"No Such Program 77\",\"piece\":\"list\",\"x\":0,\"y\":0,\"w\":2,\"h\":2}")).Item!);
         check(missing is [{ Source: "text" }] && missing[0].Text.Contains("not installed"), "a program that is not here is said to be missing");

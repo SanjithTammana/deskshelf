@@ -37,7 +37,7 @@ internal static class BluetoothDevices
     };
 
     /// <summary>Anyone nearby chooses what their device is called, so it is one short plain line here.</summary>
-    internal static string Clean(string name)
+    internal static string Clean(string name, int most = 60)
     {
         var plain = new System.Text.StringBuilder();
         foreach (var rune in name.EnumerateRunes()) // a lone half of a character comes out as the "unknown" mark
@@ -49,8 +49,8 @@ internal static class BluetoothDevices
             else if (plain.Length > 0 && plain[^1] != ' ') plain.Append(' ');
         }
         var text = plain.ToString().TrimEnd();
-        if (text.Length <= 60) return text;
-        return text[..(char.IsHighSurrogate(text[59]) ? 59 : 60)] + "…";
+        if (text.Length <= most) return text;
+        return text[..(char.IsHighSurrogate(text[most - 1]) ? most - 1 : most)] + "…";
     }
 
     // What Windows gives a device it has not placed in a box of its own.
@@ -119,7 +119,12 @@ internal static class BluetoothDevices
             (_charges, _chargedAt, _askedFor) = (charges, Environment.TickCount64, wanted.ToHashSet());
         }
         // Battery is an extra: without it the devices are still listed.
-        catch (Exception e) { Log.Write($"bluetooth battery: {e.GetType().Name} {e.HResult:X8}"); }
+        catch (Exception e)
+        {
+            Log.Write($"bluetooth battery: {e.GetType().Name} {e.HResult:X8}");
+            // Old figures are not passed off as current, and it is not asked again for a minute.
+            (_charges, _chargedAt, _askedFor) = (new(), Environment.TickCount64, wanted.ToHashSet());
+        }
         return _charges;
     }
 

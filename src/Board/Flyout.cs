@@ -45,7 +45,7 @@ internal sealed class Flyout : Window
         Content = Body(tile, mono, app =>
         {
             Dismiss();
-            try { Process.Start(new ProcessStartInfo(app) { UseShellExecute = true }); }
+            try { Process.Start(new ProcessStartInfo(Opening.AsOpened(app)) { UseShellExecute = true }); }
             catch (Exception e) { Log.Write($"launch failed: {e.GetType().Name} {e.HResult:X8}"); }
         });
 

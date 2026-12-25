@@ -26,13 +26,17 @@ internal static partial class Widgets
     // A link, or a .ics file on this computer.
     private static async Task<(string? Text, bool Failed)> CalendarText(string source)
     {
-        if (Feed.Https(source) is { } address) return await Feed.Read(address, TimeSpan.FromMinutes(15));
-        try
+        if (Feed.Https(source) is { } address) return await Feed.Read(address, TimeSpan.FromMinutes(15), keep: TimeSpan.FromHours(12)); // a revoked link must not show old meetings for ever
+        // Off the screen's thread: the file may be on a drive that takes a minute to say it is away.
+        return await Task.Run<(string?, bool)>(() =>
         {
-            if (new FileInfo(source) is not { Exists: true, Length: <= MostCalendarBytes }) return (null, true);
-            return (await File.ReadAllTextAsync(source), false);
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException) { return (null, true); }
+            try
+            {
+                if (new FileInfo(source) is not { Exists: true, Length: <= MostCalendarBytes }) return (null, true);
+                return (File.ReadAllText(source), false);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException) { return (null, true); }
+        });
     }
 
     private static FrameworkElement Agenda(Tile t, Action? setUp)
