@@ -28,6 +28,12 @@ internal static class Program
 #endif
         switch (args)
         {
+            // Checks a library folder, as each pull request to it is checked.
+            case ["--lint", var library, var report, .. var more]:
+                var faults = Library.Lint(library, more is ["--write"]);
+                File.WriteAllLines(report, faults.Count == 0 ? new[] { "The library is in order." } : faults.ToArray());
+                Environment.ExitCode = faults.Count == 0 ? 0 : 1;
+                return;
             case ["--open", var path]:
                 Open(path);
                 return;

@@ -1,0 +1,17 @@
+{
+  "format": 1,
+  "type": "theme",
+  "name": "Sage",
+  "author": "DeskShelf",
+  "description": "Soft green over warm grey",
+  "theme": {
+    "tile": "#F4F5EF",
+    "ink": "#33442F",
+    "accent": "#5E7A4C",
+    "back1": "#DDE3D3",
+    "back2": "#A9B69C",
+    "pattern": "Glow",
+    "glass": 0.42,
+    "recolor": true
+  }
+}
