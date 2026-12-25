@@ -33,6 +33,9 @@ It starts with Windows, keeps your layout, and you can delete the downloaded fil
 | Carry a tile to another page | Drag it to the side of the screen and wait |
 | Pin an app or folder to the taskbar | Right-click → Pin |
 | Add an app’s widget | Right-click the app → Add … widget |
+| Stack widgets | Drag one onto another of the same size; scroll to flip, right-click to unstack |
+| Undo a removal | **Undo** on the note that appears |
+| Do a sum or a conversion | Type it in search: `12*(3+4)`, `5 km in mi`; Enter copies |
 | Set up another monitor | Right-click → Screens, or a tile → Move to screen |
 | Everything else | Right-click |
 
@@ -91,7 +94,12 @@ Each monitor has its own board and pages. Unplug one and its layout is kept; plu
 | Clock | Dot, digital or analog face | — |
 | Weather | Now, today's high and low; three days ahead at the widest size | Pick a city |
 | Agenda | Your next two weeks | Paste a calendar link, or choose an `.ics` file |
-| Calendar, Notes, Battery, Now playing | | — |
+| Calendar, Notes, Now playing | | — |
+| Battery | This computer, and Bluetooth devices that report a charge | — |
+| Controls | Volume and mute, the sound output, and screen brightness where Windows can set it | — |
+| Focus timer | 5 to 50 minutes, or Pomodoro work and breaks; rings even when hidden | Right-click for Pomodoro |
+| Countdown | Days to or since a date | Right-click → Edit countdown |
+| Reminders | A checklist; a ticked item can be brought back | Type and press Enter |
 | System, Task manager | Processor, memory, disk, network, busiest apps. Click a name to switch to it | — |
 
 For the agenda: in Google Calendar use *Settings → your calendar → Secret address in iCal format*; in Outlook on the web use *Settings → Calendar → Shared calendars → Publish* and copy the ICS link.
@@ -106,9 +114,16 @@ Built-in themes, or your own colours, background and glass. Icons are redrawn in
 
 **Make Windows match** (optional, in Themes) can also set the wallpaper, hide the desktop icons, switch light or dark mode, colour the taskbar, and give taskbar buttons themed icons. Each setting is recorded before it is changed, and **Restore my old Windows look** puts it back.
 
+## Library and AI
+
+**Add widget → Library** offers themes and widgets other people made, from [`gallery/`](gallery/). They are data, never code: a shared widget can show figures and open a public `https` address whose whole text you see first, and it cannot start a program. Every pull request there is checked by the same reader the app uses. [How to add yours](gallery/README.md).
+
+In the same panel you can **paste** a theme or widget someone sent you, copy instructions for an AI assistant to make one, and in Themes make a theme **from a picture**.
+
 ## What it touches
 
-- **Network:** only for widgets you set up. Weather sends the chosen city's position to Open-Meteo (and what you type, while picking it); the agenda fetches your calendar link. No telemetry, no accounts, no update checks.
+- **Network:** only for what you set up or open. Weather sends the chosen city's position to Open-Meteo (and what you type, while picking it); the agenda fetches your calendar link; opening the Library fetches its list from this repository on GitHub. No telemetry, no accounts, no update checks.
+- **Sound and brightness:** the Controls widget changes them only when you use it.
 - **Your apps' data:** app widgets read window titles, Windows' recent lists, and the local files named above, only to draw them. Clicking a recent item opens a document, folder or web address, or hands a code file to its editor; it never runs a program or script. They take numbers, times and names from Claude and Codex files, never what was said. Nothing is stored or sent.
 - **Calendar link:** stored encrypted for your Windows account, and never logged.
 - **Files:** the program is in `%LOCALAPPDATA%\Programs\DeskShelf`; your layout, themes and the originals of anything changed are in `%LOCALAPPDATA%\DeskShelf`.

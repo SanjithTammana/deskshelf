@@ -79,6 +79,9 @@ internal static class Demo
         {
             new("a", "Headphones", true, 82), new("b", "MX keyboard", true, 45), new("c", "Travel speaker", false, null)
         }));
+        // Never this computer's own sound devices or brightness.
+        Sound.Read = () => Task.FromResult(new SoundState("a", 0.4, false, new SoundOutput[] { new("a", "Speakers"), new("b", "Headphones") }));
+        Brightness.Read = () => Task.FromResult<int?>(70);
         BluetoothDevices.Search = tell => { tell(new BtDevice[] { new("d", "Fitness band", false, null) }); return new MemoryStream(); };
 
         var window = new BoardWindow(board, Path.Combine(data, "board.json")) { Simulating = true };
