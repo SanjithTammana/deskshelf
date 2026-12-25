@@ -173,8 +173,10 @@ internal sealed partial class BoardWindow
         widget.IsHitTestVisible = false;
         sample.Child = widget;
         box.Children.Add(new Viewbox { Width = 360, Height = 150, Child = sample, StretchDirection = StretchDirection.DownOnly, Margin = new Thickness(0, 4, 0, 8) });
-        foreach (var b in item.Blocks.Where(b => b.Source == "button")) Line($"Button \"{b.Text}\" opens {b.Url}");
-        foreach (var app in item.Blocks.Where(b => b.Source == "app").Select(b => b.App).Distinct(StringComparer.OrdinalIgnoreCase)) Line($"Shows what {app} has open, on this computer only");
+        // The address stands on its own line, with none of the contributor's words beside it.
+        foreach (var url in item.Blocks.Where(b => b.Source == "button").Select(b => b.Url).Distinct()) Line($"A button opens {url}");
+        foreach (var app in item.Blocks.Where(b => b.Source == "app").Select(b => b.App).Distinct(StringComparer.OrdinalIgnoreCase))
+            Line($"Lists what {app} has open and its recent files, on this computer only");
         box.Children.Add(Add("Add widget", () => AddWidget("custom", item.W, item.H, new() { ["name"] = item.Name }, blocks)));
         return box;
 

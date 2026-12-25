@@ -133,7 +133,11 @@ internal static partial class Widgets
             if (icon.Length > 0 && Board.Exists(icon)) centre.Children.Add(Look.Icon(icon, Look.Theme.Recolor, b.H > 1 ? 30 : 18));
             Add(label, 10, Look.Ink);
             var face = new Border { CornerRadius = new CornerRadius(12), Background = Look.Hover, Child = centre };
-            if (b.Source == Sources.Button && b.Target.Length > 0) Click(face, () => Start(b.Target));
+            if (b.Source == Sources.Button && b.Target.Length > 0)
+            {
+                face.ToolTip = b.Target; // where a button goes can always be seen
+                Click(face, () => Start(b.Target));
+            }
             else if (content?.Tap is { } open) Click(face, () => Do(open));
             return face;
         }

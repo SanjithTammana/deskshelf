@@ -53,10 +53,13 @@ internal static class LibraryTests
             "ms-settings:bluetooth", "javascript:alert(1)", "https://bank.example.com@evil.example/", "https://user:pw@example.com/", "https://127.0.0.1/",
             "https://[::1]/", "https://2130706433/", "https://localhost/", "https://router.local/", "https://intranet/", "https://xn--pple-43d.com/", "https://аpple.com/",
             "https://exa%6dple.com/", "https://example.com:8443/", "https://example.com./", " https://example.com", "https://example.com/ a", "https://example.com/\"",
-            "shell:startup", "https://" + new string('a', 250) + ".com"
+            "shell:startup", "https://" + new string('a', 250) + ".com", "https://localhost.localdomain/", "https://metadata.google.internal/",
+            "https://nas.home.arpa/", "https://127.0.0.1.nip.io/", "https://printer.lan/"
         })
             Refused("a button to " + url, Button(url));
 
+        Refused("a button that starts a program", Widget("{\"source\":\"app\",\"app\":\"Windows PowerShell\",\"piece\":\"open\",\"x\":0,\"y\":0,\"w\":2,\"h\":2}"));
+        Refused("a label posing as an address", Widget("{\"source\":\"button\",\"text\":\"opens https://github.com/\",\"url\":\"https://evil.example.net/\",\"x\":0,\"y\":0,\"w\":2,\"h\":2}"));
         Refused("an app given as a path", Widget("{\"source\":\"app\",\"app\":\"C:\\\\evil.exe\",\"piece\":\"open\",\"x\":0,\"y\":0,\"w\":2,\"h\":2}"));
         Refused("a widget file as a source", Widget("{\"source\":\"file\",\"piece\":\"headline\",\"x\":0,\"y\":0,\"w\":2,\"h\":2}"));
         Refused("a button with a target", Widget("{\"source\":\"button\",\"text\":\"a\",\"target\":\"calc\",\"url\":\"https://a.com\",\"x\":0,\"y\":0,\"w\":2,\"h\":2}"));
@@ -128,14 +131,14 @@ internal static class LibraryTests
 
         BoardWindow.ReadClipboard = () => Button("https://example.com/docs");
         window.PasteShared();
-        check(Words().Contains("opens https://example.com/docs") && window.Board.Tiles.Count == 0, "where a button goes is shown before it is added");
+        check(Words().Contains("A button opens https://example.com/docs") && window.Board.Tiles.Count == 0, "where a button goes is shown before it is added");
 
         window.AddTheme(Library.Read(Theme()).Item!.Theme!);
         check(window.Board.Theme.Name == "Calm" && window.Board.Held is not null, "an added theme is previewed, to keep or cancel");
         window.CloseOverlay();
         check(window.Board.Theme.Name != "Calm", "and cancelling puts the look back");
 
-        var missing = window.Blocks(Library.Read(Widget("{\"source\":\"app\",\"app\":\"No Such Program 77\",\"piece\":\"open\",\"x\":0,\"y\":0,\"w\":2,\"h\":2}")).Item!);
+        var missing = window.Blocks(Library.Read(Widget("{\"source\":\"app\",\"app\":\"No Such Program 77\",\"piece\":\"list\",\"x\":0,\"y\":0,\"w\":2,\"h\":2}")).Item!);
         check(missing is [{ Source: "text" }] && missing[0].Text.Contains("not installed"), "a program that is not here is said to be missing");
 
         // ---- sharing one's own ----

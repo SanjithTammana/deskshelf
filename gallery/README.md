@@ -8,7 +8,7 @@ Themes and widget layouts anyone can offer. DeskShelf lists them under **Themes 
 2. Save the text as `themes/your-name.json` or `widgets/your-name.json`: small letters, digits and `-`.
 3. Set `author`, and add a `description`.
 4. Update the list: `DeskShelf.exe --lint <path to this folder> report.txt --write`
-5. Open a pull request that changes only files in `gallery/`.
+5. Open a pull request that changes only your item and `index.json`.
 
 A check runs on every pull request. Run it yourself with the command above, without `--write`.
 
@@ -31,7 +31,7 @@ One JSON object per file, UTF-8, at most 16 KB. Unknown keys are refused.
 | Block `source` | Also takes | Shows |
 |---|---|---|
 | `system` | `piece`: `stat:time` `stat:date` `stat:cpu` `stat:memory` `stat:disk` `stat:free` `stat:battery` `stat:down` `stat:up` `stat:uptime` | This computer |
-| `app` | `app` (a program's name), `piece`: `headline` `list` `open` `stat:windows` `stat:memory` | What that program has open |
+| `app` | `app` (a program's name), `piece`: `headline` `list` `stat:windows` `stat:memory` | What that program has open |
 | `text` | `text` | Your words |
 | `button` | `text`, `url` | Opens a web address |
 

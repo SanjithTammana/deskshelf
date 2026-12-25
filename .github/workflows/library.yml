@@ -31,15 +31,18 @@ jobs:
         with:
           dotnet-version: 10.0.x
 
-      - name: A contribution changes the library and nothing else
+      - name: A contribution changes library items and nothing else
         if: github.event.pull_request.author_association != 'OWNER'
         shell: pwsh
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
           HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
-          $other = git -C offered diff --name-only "$env:BASE...$env:HEAD" | Where-Object { $_ -notlike 'gallery/*' }
-          if ($other) { Write-Output "Also changed outside gallery/:"; $other; exit 1 }
+          # --no-renames, so a file moved into the library still counts as removed from where it was
+          $changed = git -C offered diff --no-renames --name-only "$env:BASE...$env:HEAD"
+          if ($LASTEXITCODE -ne 0) { throw 'the changes could not be listed' }
+          $other = $changed | Where-Object { $_ -notmatch '^gallery/(themes/[^/]+\.json|widgets/[^/]+\.json|index\.json)$' }
+          if ($other) { Write-Output "Only themes, widgets and the list may change. Also changed:"; $other; exit 1 }
 
       - name: Check the library
         shell: pwsh

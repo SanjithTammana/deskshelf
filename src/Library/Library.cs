@@ -28,7 +28,8 @@ internal static class Library
     public const string Home = "https://raw.githubusercontent.com/SanjithTammana/deskshelf/main/gallery/";
     public const int MostBytes = 16_000, MostListBytes = 200_000, MostItems = 500, MostBlocks = 24;
     public static readonly string[] SystemPieces = { "stat:time", "stat:date", "stat:cpu", "stat:memory", "stat:disk", "stat:free", "stat:battery", "stat:down", "stat:up", "stat:uptime" };
-    public static readonly string[] AppPieces = { "headline", "list", "open", "stat:windows", "stat:memory" };
+    // No "open": that piece starts the program it names, and a shared item starts nothing.
+    public static readonly string[] AppPieces = { "headline", "list", "stat:windows", "stat:memory" };
 
     private sealed class Refused(string why) : Exception(why);
 
@@ -152,6 +153,8 @@ internal static class Library
             if (app.IndexOfAny(new[] { '\\', '/', ':' }) >= 0) throw new Refused($"{at}app is a program's name, not a path or address");
         }
         if (source is "text" or "button") text = Words(b, "text", source == "text" ? 200 : 40);
+        if (source == "button" && (text.Contains("://") || text.Contains("www.", StringComparison.OrdinalIgnoreCase)))
+            throw new Refused($"{at}text is a label, not an address");
         if (source == "button")
         {
             url = Words(b, "url", 200);
@@ -168,7 +171,14 @@ internal static class Library
         && address.Split('/', '?', '#')[2].Equals(uri.Host, StringComparison.OrdinalIgnoreCase) // what is read is where it goes
         && uri.HostNameType == UriHostNameType.Dns && uri.Host.Contains('.') && !uri.Host.EndsWith('.')
         && !uri.Host.Split('.').Any(part => part.StartsWith("xn--", StringComparison.Ordinal))
-        && !uri.Host.EndsWith(".local", StringComparison.Ordinal) && !uri.Host.EndsWith(".localhost", StringComparison.Ordinal);
+        && !Inside.Any(end => uri.Host.EndsWith(end, StringComparison.Ordinal) || uri.Host == end[1..]);
+
+    // Names that lead to this computer or its network rather than out to a site.
+    private static readonly string[] Inside =
+    {
+        ".local", ".localhost", ".localdomain", ".lan", ".home", ".home.arpa", ".internal", ".intranet", ".private", ".corp", ".test", ".invalid",
+        ".nip.io", ".sslip.io", ".xip.io", ".localtest.me", ".lvh.me", ".vcap.me"
+    };
 
     public static (List<Listed>? Items, string Problem) ReadList(string json)
     {
@@ -351,7 +361,8 @@ internal static class Library
 
         var list = System.IO.Path.Combine(folder, "index.json");
         var wanted = ListFor(items);
-        if (write && problems.Count == 0) File.WriteAllText(list, wanted);
+        if (File.Exists(list) && new FileInfo(list).Length > MostListBytes) problems.Add("index.json: too large");
+        else if (write && problems.Count == 0) File.WriteAllText(list, wanted);
         else if (!File.Exists(list) || File.ReadAllText(list).Replace("\r\n", "\n") != wanted)
             problems.Add("index.json: out of date; run DeskShelf --lint <gallery folder> <report> --write");
         return problems;
