@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>DeskSpace Side Panel</title>
+  <link rel="stylesheet" href="shared/tokens.css">
+  <style>
+    body { padding: 16px; display: flex; flex-direction: column; gap: 12px; }
+    h1 { font-size: 16px; margin: 0; }
+    .card { padding: 12px; }
+    #output { font-size: 12px; white-space: pre-wrap; margin: 0; }
+  </style>
+</head>
+<body class="ds-pattern-dots">
+  <h1>DeskSpace Context</h1>
+  <div class="ds-card card">
+    <p id="episode-label" class="ds-muted">No active episode yet.</p>
+    <button id="btn-focus" class="ds-btn ds-btn-primary" type="button">Open Focus Shield</button>
+    <button id="btn-capture" class="ds-btn" type="button">Capture Active Tab</button>
+  </div>
+  <div class="ds-card card">
+    <pre id="output" class="ds-muted">Opt-in snapshot output appears here.</pre>
+  </div>
+  <script type="module" src="sidepanel.js"></script>
+</body>
+</html>

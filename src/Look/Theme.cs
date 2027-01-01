@@ -38,6 +38,37 @@ public sealed record Theme
 
     public static double Luminance(Color c) => (0.2126 * c.R + 0.7152 * c.G + 0.0722 * c.B) / 255;
 
+    /// <summary>Exports DeskSpace ThemeExport v1 JSON compatible with browser/shared/theme.js.</summary>
+    public string ExportThemeJson()
+    {
+        var pat = Pattern.ToLowerInvariant() switch
+        {
+            "glow" => "glow",
+            "plain" => "plain",
+            _ => "dots"
+        };
+        var payload = new
+        {
+            schema_version = 1,
+            name = Name,
+            accent = NormalizeHex(Accent, "#D71921"),
+            surface = NormalizeHex(Tile, "#0B0B0C"),
+            text = NormalizeHex(Ink, "#F4F4F4"),
+            pattern = pat,
+            glass_clearness = Math.Clamp(Glass, 0.0, 1.0),
+            recolor_icons = Recolor,
+            updated_at_utc = DateTimeOffset.UtcNow.ToString("O")
+        };
+        return System.Text.Json.JsonSerializer.Serialize(payload);
+    }
+
+    private static string NormalizeHex(string raw, string fallback)
+    {
+        var c = Parse(raw);
+        if (string.IsNullOrWhiteSpace(raw) || raw.Length < 4 || raw[0] != '#') return fallback;
+        return $"#{c.R:X2}{c.G:X2}{c.B:X2}";
+    }
+
     public static Color Parse(string hex)
     {
         try { return (Color)ColorConverter.ConvertFromString(hex ?? ""); }

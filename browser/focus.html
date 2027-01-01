@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Focus Shield · DeskSpace</title>
+  <link rel="stylesheet" href="shared/tokens.css">
+  <style>
+    body { display: flex; align-items: center; justify-content: center; padding: 24px; }
+    .panel { width: min(92vw, 480px); padding: 28px; display: flex; flex-direction: column; gap: 14px; text-align: center; }
+    h1 { margin: 0; font-size: 22px; }
+    .row { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; }
+    #status { font-size: 12px; min-height: 16px; }
+  </style>
+</head>
+<body class="ds-pattern-glow">
+  <main class="ds-card panel">
+    <h1>Pause for a moment</h1>
+    <p id="rationale" class="ds-muted">Targeted micro-friction saves focus without permanently locking you out.</p>
+    <div class="row">
+      <button id="btn-peek" class="ds-btn" type="button">2m Peek</button>
+      <button id="btn-pause" class="ds-btn" type="button">Pause 25m (Auto-Rebound)</button>
+      <button id="btn-back" class="ds-btn ds-btn-primary" type="button">Back to New Tab</button>
+    </div>
+    <p id="rebound-note" class="ds-muted"></p>
+    <button id="btn-default" class="ds-btn" type="button">Change default rule…</button>
+    <div id="status" class="ds-muted"></div>
+  </main>
+  <script type="module" src="focus.js"></script>
+</body>
+</html>

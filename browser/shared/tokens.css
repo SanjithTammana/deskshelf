@@ -1,0 +1,72 @@
+:root {
+  --ds-accent: #d71921;
+  --ds-surface: #0b0b0c;
+  --ds-card: #16161a;
+  --ds-text: #f4f4f4;
+  --ds-muted: #9ca3af;
+  --ds-glass: 0.34;
+  --ds-radius: 14px;
+  --ds-border: rgba(255, 255, 255, 0.08);
+  --ds-font: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html, body {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+  background: var(--ds-surface);
+  color: var(--ds-text);
+  font-family: var(--ds-font);
+  -webkit-font-smoothing: antialiased;
+}
+
+body.ds-pattern-dots {
+  background-image: radial-gradient(rgba(255, 255, 255, 0.09) 1px, transparent 1px);
+  background-size: 22px 22px;
+}
+
+body.ds-pattern-glow {
+  background-image: radial-gradient(circle at 50% 0%, rgba(215, 25, 33, 0.16), transparent 55%);
+}
+
+body.ds-pattern-plain {
+  background-image: none;
+}
+
+.ds-card {
+  background: rgba(22, 22, 26, calc(1 - (var(--ds-glass) * 0.45)));
+  border: 1px solid var(--ds-border);
+  border-radius: var(--ds-radius);
+  backdrop-filter: blur(12px);
+}
+
+.ds-btn {
+  appearance: none;
+  border: 1px solid var(--ds-border);
+  background: var(--ds-card);
+  color: var(--ds-text);
+  padding: 8px 14px;
+  border-radius: 10px;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.ds-btn-primary {
+  background: var(--ds-accent);
+  border-color: transparent;
+  color: #fff;
+  font-weight: 600;
+}
+
+.ds-btn:focus-visible {
+  outline: 2px solid var(--ds-accent);
+  outline-offset: 2px;
+}
+
+.ds-muted {
+  color: var(--ds-muted);
+}

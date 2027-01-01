@@ -1,0 +1,45 @@
+{
+  "manifest_version": 3,
+  "name": "DeskSpace for Chromium",
+  "version": "3.0.0",
+  "description": "Cross-Chromium DeskSpace companion: centered New Tab, persistent IA rules, friction-gradient Focus Shield, opt-in snapshots, and local desktop sync.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAzqxsjFUj4WkmasIPHcCYcdKnx73M9hrk6f6ZHvMzTxbQx8PwQviBG2Bb2sGueRXqkIs8hAO5iiP5F6qAeW3QYwB34TtaW4qNiSkf64SRwz/5I0HSpIA2aqDLvDSeo8tJYtrCkchu29YQbovNfW/ZFMuWzURTcU+WB/rA9bpExrFgZXiJWawDoHf+NjBLlRkYY9Z8MyO56uFg3x/ps9jsHOwsjA3ToM0U5PbditQqkDPnnwIXReM8BgCgN9ueK2iNEqGTkXE9lxRs2iMtt8tmtd7TzTqJAhCnmKr5rY2WnqjucLWaqMQUZwEAHOJ49mKK/HMRf8Z609FkNwbSunsbTwIDAQAB",
+  "chrome_url_overrides": {
+    "newtab": "newtab.html"
+  },
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "action": {
+    "default_title": "DeskSpace Side Panel"
+  },
+  "side_panel": {
+    "default_path": "sidepanel.html"
+  },
+  "omnibox": {
+    "keyword": "ds"
+  },
+  "permissions": [
+    "storage",
+    "tabs",
+    "tabGroups",
+    "nativeMessaging",
+    "sidePanel",
+    "alarms",
+    "declarativeNetRequest"
+  ],
+  "optional_permissions": [
+    "history",
+    "downloads",
+    "sessions",
+    "bookmarks",
+    "topSites",
+    "scripting",
+    "activeTab"
+  ],
+  "optional_host_permissions": [
+    "https://*/*",
+    "http://*/*"
+  ]
+}
