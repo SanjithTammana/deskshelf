@@ -91,7 +91,22 @@ jobs:
           SIGN_CERT_PFX: ${{ secrets.SIGN_CERT_PFX }}
           SIGN_CERT_PASSWORD: ${{ secrets.SIGN_CERT_PASSWORD }}
         run: |
-          Write-Host 'SIGN_CERT_PFX present — configure signtool step with organization timestamp server before public GA.'
+          $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin" -Recurse -Filter signtool.exe -ErrorAction SilentlyContinue |
+            Where-Object { $_.FullName -match '\\(x64|arm64)\\signtool\.exe$' } |
+            Sort-Object FullName -Descending |
+            Select-Object -First 1 -ExpandProperty FullName
+          if (-not $signtool) { throw 'signtool.exe not found in Windows SDK' }
+          $pfxPath = Join-Path $env:RUNNER_TEMP 'deskspace-sign.pfx'
+          try {
+            [System.IO.File]::WriteAllBytes($pfxPath, [Convert]::FromBase64String($env:SIGN_CERT_PFX))
+            $targets = @('out/DeskShelf.exe', 'out/DeskSpaceHost.exe')
+            & $signtool sign /f $pfxPath /p $env:SIGN_CERT_PASSWORD /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 $targets
+            if ($LASTEXITCODE -ne 0) { throw "signtool sign failed ($LASTEXITCODE)" }
+            & $signtool verify /pa $targets
+            if ($LASTEXITCODE -ne 0) { throw "signtool verify failed ($LASTEXITCODE)" }
+          } finally {
+            if (Test-Path $pfxPath) { Remove-Item $pfxPath -Force -ErrorAction SilentlyContinue }
+          }
 
       - name: Package Extension Zip (x64 lane once)
         if: matrix.arch == 'x64'
