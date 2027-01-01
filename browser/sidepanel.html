@@ -7,16 +7,22 @@
   <style>
     body { padding: 16px; display: flex; flex-direction: column; gap: 12px; }
     h1 { font-size: 16px; margin: 0; }
-    .card { padding: 12px; }
-    #output { font-size: 12px; white-space: pre-wrap; margin: 0; }
+    .card { padding: 12px; display: flex; flex-direction: column; gap: 8px; }
+    .btn-row { display: flex; gap: 8px; flex-wrap: wrap; }
+    #output { font-size: 12px; white-space: pre-wrap; margin: 0; word-break: break-word; }
   </style>
 </head>
 <body class="ds-pattern-dots">
   <h1>DeskSpace Context</h1>
   <div class="ds-card card">
-    <p id="episode-label" class="ds-muted">No active episode yet.</p>
-    <button id="btn-focus" class="ds-btn ds-btn-primary" type="button">Open Focus Shield</button>
-    <button id="btn-capture" class="ds-btn" type="button">Capture Active Tab</button>
+    <p id="episode-label" class="ds-muted">Ready — local context &amp; focus controls.</p>
+    <div class="btn-row">
+      <button id="btn-focus" class="ds-btn ds-btn-primary" type="button">Open Focus Shield</button>
+      <button id="btn-newtab" class="ds-btn" type="button">Open New Tab</button>
+      <button id="btn-sync" class="ds-btn" type="button">Sync Theme</button>
+      <button id="btn-capture" class="ds-btn" type="button">Capture Active Tab</button>
+      <button id="btn-wipe" class="ds-btn" type="button">Clear Local Cache</button>
+    </div>
   </div>
   <div class="ds-card card">
     <pre id="output" class="ds-muted">Opt-in snapshot output appears here.</pre>

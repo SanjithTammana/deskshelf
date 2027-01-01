@@ -5,8 +5,8 @@
   <title>New Tab · DeskSpace</title>
   <link rel="stylesheet" href="shared/tokens.css">
   <style>
-    body { display: flex; flex-direction: column; align-items: center; justify-content: center; overflow: hidden; }
-    #proposal-strip { display: flex; gap: 8px; margin-bottom: 18px; min-height: 32px; align-items: center; }
+    body { display: flex; flex-direction: column; align-items: center; justify-content: center; overflow: hidden; padding: 16px; }
+    #proposal-strip { display: flex; gap: 8px; margin-bottom: 18px; min-height: 32px; align-items: center; flex-wrap: wrap; justify-content: center; }
     #viewport { width: min(92vw, 980px); overflow: hidden; }
     #pages { display: flex; transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1); will-change: transform; }
     .page { min-width: 100%; display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 16px; padding: 8px; }
@@ -15,8 +15,11 @@
     #dots { display: flex; gap: 8px; margin-top: 22px; align-items: center; }
     .dot { width: 8px; height: 8px; border-radius: 99px; background: rgba(255,255,255,0.22); border: 0; cursor: pointer; padding: 0; }
     .dot.active { width: 22px; background: var(--ds-accent); }
-    #actions { display: flex; gap: 10px; margin-top: 18px; }
-    #status { margin-top: 10px; font-size: 12px; min-height: 16px; }
+    #actions { display: flex; gap: 8px; margin-top: 18px; flex-wrap: wrap; justify-content: center; }
+    .drawer { margin-top: 12px; padding: 12px; width: min(92vw, 560px); display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; align-items: center; }
+    .drawer[hidden] { display: none; }
+    .ds-input { padding: 7px 10px; border-radius: 8px; border: 1px solid rgba(128,128,128,0.35); background: rgba(128,128,128,0.12); color: var(--ds-text); font: inherit; font-size: 13px; min-width: 140px; }
+    #status { margin-top: 10px; font-size: 12px; min-height: 16px; text-align: center; }
   </style>
 </head>
 <body class="ds-pattern-dots">
@@ -24,10 +27,18 @@
   <div id="viewport"><div id="pages"></div></div>
   <div id="dots" role="tablist" aria-label="Pages"></div>
   <div id="actions">
+    <button id="btn-add-tile" class="ds-btn" type="button">+ Add Tile</button>
+    <button id="btn-themes" class="ds-btn" type="button">Themes</button>
     <button id="btn-sync" class="ds-btn" type="button">Sync Desktop Theme</button>
     <button id="btn-focus" class="ds-btn ds-btn-primary" type="button">Focus Shield</button>
     <button id="btn-undo" class="ds-btn" type="button" hidden>Undo</button>
   </div>
+  <div id="theme-drawer" class="ds-card drawer" hidden aria-label="Theme presets"></div>
+  <form id="add-tile-form" class="ds-card drawer" hidden aria-label="Add tile">
+    <input id="input-tile-title" class="ds-input" type="text" placeholder="Title (e.g. Linear)" maxlength="24" />
+    <input id="input-tile-url" class="ds-input" type="url" placeholder="https://example.com" />
+    <button id="btn-save-tile" class="ds-btn ds-btn-primary" type="submit">Save Tile</button>
+  </form>
   <div id="status" class="ds-muted"></div>
   <script type="module" src="newtab.js"></script>
 </body>

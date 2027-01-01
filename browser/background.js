@@ -106,6 +106,28 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     return true;
   }
 
+  if (msg.type === 'DS_OPEN_CONTROL') {
+    (async () => {
+      const resp = await sendBridgeMessage({ type: 'open_control', request_id: String(Date.now()) });
+      sendResponse(resp);
+    })();
+    return true;
+  }
+
+  if (msg.type === 'DS_FOCUS_SET_BLOCKLIST') {
+    (async () => {
+      const cleanList = Array.isArray(msg.blocklist)
+        ? Array.from(new Set(msg.blocklist.map(sanitizeDomain).filter(Boolean))).slice(0, 50)
+        : [];
+      const res = await chrome.storage.local.get([FOCUS_KEY]);
+      const cur = res[FOCUS_KEY] || { active: true, rebound_at: 0 };
+      const next = { ...cur, active: true, blocklist: cleanList };
+      await chrome.storage.local.set({ [FOCUS_KEY]: next });
+      sendResponse({ ok: true, blocklist: cleanList });
+    })();
+    return true;
+  }
+
   if (msg.type === 'DS_FOCUS_PAUSE') {
     const minutes = Math.max(2, Math.min(120, Number(msg.minutes) || 25));
     (async () => {

@@ -176,6 +176,34 @@ internal static class Program
                             new Bridge.BridgeMessage("theme_sync", msg.RequestId, Ok: true, Payload: doc.RootElement.Clone()),
                             Bridge.BridgeProtocol.JsonOptions);
                     }
+                    if (msg?.Type == "open_control")
+                    {
+                        await window.Dispatcher.InvokeAsync(() => Control.ControlWindow.ShowSingle(_contextDb, _ringBuffer, _iaStore)).Task.WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false);
+                        return System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(
+                            new Bridge.BridgeMessage("ack", msg.RequestId, Ok: true, Paused: _ringBuffer?.IsPaused ?? false),
+                            Bridge.BridgeProtocol.JsonOptions);
+                    }
+                    if (msg?.Type == "status_get")
+                    {
+                        var statusJson = System.Text.Json.JsonSerializer.Serialize(new
+                        {
+                            entities = _contextDb?.EntityCount() ?? 0,
+                            db_bytes = _contextDb?.DbSizeBytes() ?? 0,
+                            pending = _ringBuffer?.PendingCount ?? 0
+                        });
+                        using var sdoc = System.Text.Json.JsonDocument.Parse(statusJson);
+                        return System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(
+                            new Bridge.BridgeMessage("status", msg.RequestId, Ok: true, Paused: _ringBuffer?.IsPaused ?? false, Payload: sdoc.RootElement.Clone()),
+                            Bridge.BridgeProtocol.JsonOptions);
+                    }
+                    if (msg?.Type == "ia_list")
+                    {
+                        var iaJson = System.Text.Json.JsonSerializer.Serialize(_iaStore?.ActiveRules() ?? Array.Empty<Context.IaOverrideRule>());
+                        using var idoc = System.Text.Json.JsonDocument.Parse(iaJson);
+                        return System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(
+                            new Bridge.BridgeMessage("ia_rules", msg.RequestId, Ok: true, Payload: idoc.RootElement.Clone()),
+                            Bridge.BridgeProtocol.JsonOptions);
+                    }
                     return System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(
                         new Bridge.BridgeMessage("ack", msg?.RequestId, Ok: true, Paused: _ringBuffer?.IsPaused ?? false),
                         Bridge.BridgeProtocol.JsonOptions);

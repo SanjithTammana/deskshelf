@@ -1,9 +1,10 @@
 :root {
   --ds-accent: #d71921;
   --ds-surface: #0b0b0c;
-  --ds-card: #16161a;
+  --ds-card: rgba(22, 22, 26, 0.85);
   --ds-text: #f4f4f4;
   --ds-muted: #9ca3af;
+  --ds-dot: rgba(255, 255, 255, 0.09);
   --ds-glass: 0.34;
   --ds-radius: 14px;
   --ds-border: rgba(255, 255, 255, 0.08);
@@ -25,12 +26,12 @@ html, body {
 }
 
 body.ds-pattern-dots {
-  background-image: radial-gradient(rgba(255, 255, 255, 0.09) 1px, transparent 1px);
+  background-image: radial-gradient(var(--ds-dot) 1px, transparent 1px);
   background-size: 22px 22px;
 }
 
 body.ds-pattern-glow {
-  background-image: radial-gradient(circle at 50% 0%, rgba(215, 25, 33, 0.16), transparent 55%);
+  background-image: radial-gradient(circle at 50% 0%, color-mix(in srgb, var(--ds-accent) 18%, transparent), transparent 55%);
 }
 
 body.ds-pattern-plain {
@@ -38,7 +39,7 @@ body.ds-pattern-plain {
 }
 
 .ds-card {
-  background: rgba(22, 22, 26, calc(1 - (var(--ds-glass) * 0.45)));
+  background: var(--ds-card);
   border: 1px solid var(--ds-border);
   border-radius: var(--ds-radius);
   backdrop-filter: blur(12px);

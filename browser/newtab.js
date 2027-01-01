@@ -4,6 +4,15 @@ import { filterProposalsAgainstLayout } from './shared/ia.js';
 const THEME_KEY = 'ds_theme_v1';
 const LAYOUT_KEY = 'ds_layout_v1';
 
+const PRESETS = [
+  { schema_version: 1, name: 'Nothing', accent: '#D71921', surface: '#0B0B0C', text: '#F4F4F4', pattern: 'dots', glass_clearness: 0.34, recolor_icons: true },
+  { schema_version: 1, name: 'Graphite', accent: '#D71921', surface: '#101012', text: '#F2F2F2', pattern: 'glow', glass_clearness: 0.38, recolor_icons: true },
+  { schema_version: 1, name: 'Ivory & Gold', accent: '#6E5316', surface: '#FBF8F1', text: '#9C7A2A', pattern: 'glow', glass_clearness: 0.42, recolor_icons: true },
+  { schema_version: 1, name: 'Obsidian & Gold', accent: '#F4DC9C', surface: '#0D0C09', text: '#DDB95E', pattern: 'glow', glass_clearness: 0.34, recolor_icons: true },
+  { schema_version: 1, name: 'Paper', accent: '#D71921', surface: '#FFFFFF', text: '#141414', pattern: 'dots', glass_clearness: 0.38, recolor_icons: true },
+  { schema_version: 1, name: 'Moss', accent: '#A7C785', surface: '#111912', text: '#E7EEDD', pattern: 'glow', glass_clearness: 0.38, recolor_icons: true }
+];
+
 const DEFAULT_LAYOUT = {
   pageCount: 2,
   tiles: [
@@ -19,6 +28,28 @@ let layout = structuredClone(DEFAULT_LAYOUT);
 let undoStack = [];
 let wheelAccum = 0;
 let wheelLockUntil = 0;
+
+function setStatus(msg) {
+  document.getElementById('status').textContent = msg;
+}
+
+function renderThemeDrawer() {
+  const drawer = document.getElementById('theme-drawer');
+  drawer.replaceChildren();
+  for (const preset of PRESETS) {
+    const btn = document.createElement('button');
+    btn.className = 'ds-btn';
+    btn.type = 'button';
+    btn.textContent = preset.name;
+    btn.setAttribute('data-preset', preset.name);
+    btn.addEventListener('click', async () => {
+      applyThemeToDocument(preset);
+      await chrome.storage.local.set({ [THEME_KEY]: preset });
+      setStatus(`Applied theme: ${preset.name}`);
+    });
+    drawer.appendChild(btn);
+  }
+}
 
 function renderLayout() {
   const pagesEl = document.getElementById('pages');
@@ -39,7 +70,7 @@ function renderLayout() {
       a.href = tile.url;
       const label = document.createElement('span');
       label.className = 'tile-title';
-      label.textContent = String(tile.title || tile.url).slice(0, 32); // textContent only (F-U03)
+      label.textContent = String(tile.title || tile.url).slice(0, 32);
       a.appendChild(label);
       page.appendChild(a);
     }
@@ -80,13 +111,13 @@ function renderProposals(rawProposals) {
         layout.tiles.push({ id: 't_' + Date.now(), page: currentPage, title: String(prop.label || 'Link').slice(0, 24), url: prop.url });
         await chrome.storage.local.set({ [LAYOUT_KEY]: layout });
         renderLayout();
+        setStatus(`Added tile: ${prop.label}`);
       }
     });
     strip.appendChild(btn);
   }
 }
 
-// Smooth trackpad horizontal swipe with deadzone + cooldown hysteresis (PU.2).
 window.addEventListener('wheel', (e) => {
   if (Math.abs(e.deltaX) <= Math.abs(e.deltaY)) return;
   const now = performance.now();
@@ -99,11 +130,46 @@ window.addEventListener('wheel', (e) => {
   }
 }, { passive: true });
 
+document.getElementById('btn-themes').addEventListener('click', () => {
+  const drawer = document.getElementById('theme-drawer');
+  drawer.hidden = !drawer.hidden;
+  document.getElementById('add-tile-form').hidden = true;
+  setStatus(drawer.hidden ? 'Theme picker closed.' : 'Select a DeskSpace theme preset.');
+});
+
+document.getElementById('btn-add-tile').addEventListener('click', () => {
+  const form = document.getElementById('add-tile-form');
+  form.hidden = !form.hidden;
+  document.getElementById('theme-drawer').hidden = true;
+  setStatus(form.hidden ? 'Add tile cancelled.' : 'Enter a title and https:// URL.');
+});
+
+document.getElementById('add-tile-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const titleEl = document.getElementById('input-tile-title');
+  const urlEl = document.getElementById('input-tile-url');
+  const rawTitle = String(titleEl.value || '').trim();
+  const rawUrl = String(urlEl.value || '').trim();
+  if (!isSafeHttpUrl(rawUrl)) {
+    setStatus('Blocked unsafe URL — use http:// or https://');
+    return;
+  }
+  const safeHref = new URL(rawUrl).href;
+  const title = (rawTitle || new URL(safeHref).hostname).slice(0, 24);
+  undoStack.push(structuredClone(layout));
+  layout.tiles.push({ id: 'u_' + Date.now(), page: currentPage, title, url: safeHref });
+  await chrome.storage.local.set({ [LAYOUT_KEY]: layout });
+  titleEl.value = '';
+  urlEl.value = '';
+  document.getElementById('add-tile-form').hidden = true;
+  renderLayout();
+  setStatus(`Saved tile: ${title}`);
+});
+
 document.getElementById('btn-sync').addEventListener('click', () => {
-  const status = document.getElementById('status');
-  status.textContent = 'Syncing theme…';
+  setStatus('Syncing theme…');
   chrome.runtime.sendMessage({ type: 'DS_BRIDGE_SYNC' }, (resp) => {
-    status.textContent = resp?.ok ? 'Theme synced from desktop.' : 'Desktop app offline — using local theme.';
+    setStatus(resp?.ok ? 'Theme synced from desktop.' : 'Desktop app offline — using local theme.');
   });
 });
 
@@ -116,15 +182,16 @@ document.getElementById('btn-undo').addEventListener('click', async () => {
   layout = undoStack.pop();
   await chrome.storage.local.set({ [LAYOUT_KEY]: layout });
   renderLayout();
+  setStatus('Undid last layout change.');
 });
 
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area !== 'local') return;
   if (changes[THEME_KEY]) applyThemeToDocument(changes[THEME_KEY].newValue);
-  // Spatial invariance: storage echoes never rearrange existing tiles.
 });
 
 (async () => {
+  renderThemeDrawer();
   const res = await chrome.storage.local.get([THEME_KEY, LAYOUT_KEY, 'ds_recent_proposals_v1']);
   applyThemeToDocument(res[THEME_KEY]);
   if (res[LAYOUT_KEY] && Array.isArray(res[LAYOUT_KEY].tiles)) layout = res[LAYOUT_KEY];

@@ -53,15 +53,29 @@ export function parseThemeExport(raw) {
   };
 }
 
+function hexLuminance(hex) {
+  const r = parseInt(hex.slice(1, 3), 16);
+  const g = parseInt(hex.slice(3, 5), 16);
+  const b = parseInt(hex.slice(5, 7), 16);
+  return (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
+}
+
 /** Applies sanitized theme tokens strictly via CSSStyleDeclaration.setProperty (no cssText/<style>). */
 export function applyThemeToDocument(themeInput, doc = globalThis.document) {
   const t = parseThemeExport(themeInput);
   if (!doc || !doc.documentElement) return t;
   const style = doc.documentElement.style;
+  const isLight = hexLuminance(t.surface) > 0.5;
+  const alpha = Math.max(0.65, Math.min(0.96, 1 - t.glass_clearness * 0.45)).toFixed(2);
+
   style.setProperty('--ds-accent', t.accent);
   style.setProperty('--ds-surface', t.surface);
   style.setProperty('--ds-text', t.text);
   style.setProperty('--ds-glass', String(t.glass_clearness));
+  style.setProperty('--ds-card', isLight ? `rgba(255, 255, 255, ${alpha})` : `rgba(22, 22, 26, ${alpha})`);
+  style.setProperty('--ds-border', isLight ? 'rgba(0, 0, 0, 0.12)' : 'rgba(255, 255, 255, 0.10)');
+  style.setProperty('--ds-muted', isLight ? '#52525b' : '#a1a1aa');
+  style.setProperty('--ds-dot', isLight ? 'rgba(0, 0, 0, 0.10)' : 'rgba(255, 255, 255, 0.09)');
   if (doc.body && doc.body.classList) {
     doc.body.classList.remove('ds-pattern-dots', 'ds-pattern-glow', 'ds-pattern-plain');
     doc.body.classList.add('ds-pattern-' + t.pattern);

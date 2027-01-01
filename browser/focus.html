@@ -6,9 +6,14 @@
   <link rel="stylesheet" href="shared/tokens.css">
   <style>
     body { display: flex; align-items: center; justify-content: center; padding: 24px; }
-    .panel { width: min(92vw, 480px); padding: 28px; display: flex; flex-direction: column; gap: 14px; text-align: center; }
+    .panel { width: min(92vw, 500px); padding: 28px; display: flex; flex-direction: column; gap: 14px; text-align: center; }
     h1 { margin: 0; font-size: 22px; }
     .row { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; }
+    .block-panel { text-align: left; display: flex; flex-direction: column; gap: 8px; padding-top: 8px; border-top: 1px solid rgba(128,128,128,0.25); }
+    .block-panel[hidden] { display: none; }
+    .block-list { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; list-style: none; }
+    .block-item { display: flex; justify-content: space-between; align-items: center; font-size: 13px; padding: 6px 10px; border-radius: 8px; background: rgba(128,128,128,0.12); }
+    .ds-input { flex: 1; padding: 7px 10px; border-radius: 8px; border: 1px solid rgba(128,128,128,0.35); background: rgba(128,128,128,0.12); color: var(--ds-text); font: inherit; font-size: 13px; }
     #status { font-size: 12px; min-height: 16px; }
   </style>
 </head>
@@ -22,7 +27,14 @@
       <button id="btn-back" class="ds-btn ds-btn-primary" type="button">Back to New Tab</button>
     </div>
     <p id="rebound-note" class="ds-muted"></p>
-    <button id="btn-default" class="ds-btn" type="button">Change default rule…</button>
+    <button id="btn-default" class="ds-btn" type="button">Edit Focus blocklist…</button>
+    <section id="blocklist-panel" class="block-panel" hidden aria-label="Focus blocklist editor">
+      <form id="blocklist-form" class="row">
+        <input id="input-domain" class="ds-input" type="text" placeholder="e.g. reddit.com" />
+        <button id="btn-add-domain" class="ds-btn ds-btn-primary" type="submit">Add</button>
+      </form>
+      <ul id="blocklist-items" class="block-list"></ul>
+    </section>
     <div id="status" class="ds-muted"></div>
   </main>
   <script type="module" src="focus.js"></script>
