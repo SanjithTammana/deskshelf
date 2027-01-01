@@ -269,6 +269,7 @@ internal sealed class ControlWindow : Window
         _pauseBtn.Click -= OnPauseClick;
         _feedList.ItemsSource = null;
         _feedItems.Clear();
+        Content = null;
         DataContext = null;
         if (ReferenceEquals(_activeWindow, this)) _activeWindow = null;
         base.OnClosed(e);
