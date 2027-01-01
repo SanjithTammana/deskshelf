@@ -173,6 +173,15 @@ Start-Process selftest/next/DeskShelf.exe -ArgumentList '--selftest', "`"$PWD/se
 
 `DESKSHELF_DATA` points the app at another data folder, handy for trying changes without risking your layout. A picture named `<app name>.png` in the data folder's `glyphs` folder replaces that app's themed icon.
 
+## DeskSpace 3.0.0
+
+DeskSpace extends DeskShelf into a unified, local-first Windows + cross-Chromium workspace (`win-x64` and `win-arm64`) with seamless upgrades from earlier DeskShelf releases:
+
+- **Smooth upgrades:** Existing `board.json` layouts, folders, themes, and taskbar pins stay intact. On first launch after upgrading, DeskSpace automatically registers/self-heals the local HKCU Native Messaging bridge (`com.deskspace.host`) pointing to the sibling NativeAOT `DeskSpaceHost.exe`.
+- **DeskSpace Control** *(right-click desktop → DeskSpace Control…)*: Frameless, live-themed panel with four views — **FEED** (local FTS5 search & delete), **POLICIES** (honest collector status, DB compact, scrubbed handoff export, bridge registration), **SLEEP** (domain sleep-protection vetoes accepting pasted URLs), and **RULES** (validated JSON IA overrides) — plus one-click **PAUSE** and cryptographic **WIPE**.
+- **Cross-Chromium Companion Extension (`DeskSpace-Extension-3.0.0.zip`):** Load unpacked in Brave, Chrome, Edge, Vivaldi, or Opera. Includes centered 3-zone New Tab (auto-synced with your desktop theme), opt-in **Side Panel**, and **Focus Shield** (exact hostname-boundary DNR `block` + escalating `focus.html` friction with 2-step removal confirmation). Zero `content_scripts`, zero `web_accessible_resources`, zero unconditional `host_permissions`.
+- **Security & Privacy:** See [SECURITY.md](SECURITY.md) (threat model, Named Pipe SDDL/MIC, SBOM & SLSA provenance) and [PRIVACY.md](PRIVACY.md) (100% local storage, zero telemetry, secret scrubbing).
+
 ## Credits and licence
 
 Weather data by [Open-Meteo.com](https://open-meteo.com/) (CC BY 4.0), free for non-commercial use. DeskShelf is released under the [MIT licence](LICENSE).

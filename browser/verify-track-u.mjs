@@ -17,6 +17,16 @@ assert.ok(manifest.key && manifest.key.length > 200, 'pinned key required');
 assert.equal(manifest.content_scripts, undefined, 'zero content_scripts');
 assert.equal(manifest.web_accessible_resources, undefined, 'zero web_accessible_resources');
 assert.equal(manifest.host_permissions, undefined, 'zero unconditional host_permissions');
+// Store-compliant PNG icons (magic bytes + exact IHDR dimensions)
+for (const size of [16, 48, 128]) {
+  const rel = manifest.icons && manifest.icons[String(size)];
+  assert.ok(rel, `manifest.icons["${size}"] required`);
+  assert.equal(manifest.action?.default_icon?.[String(size)], rel, `action.default_icon["${size}"] must match`);
+  const buf = fs.readFileSync(path.join(dir, rel));
+  assert.ok(buf.length >= 24 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4E && buf[3] === 0x47, `invalid PNG magic in ${rel}`);
+  assert.equal(buf.readUInt32BE(16), size, `${rel} width must be ${size}`);
+  assert.equal(buf.readUInt32BE(20), size, `${rel} height must be ${size}`);
+}
 
 // 2. T-PU3-03: Single connectNative & zero keepalive loops across browser/**/*.js
 function walkJs(root) {

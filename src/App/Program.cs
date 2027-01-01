@@ -108,6 +108,11 @@ internal static class Program
             Log.Write("crash: " + e.ExceptionObject);
             Match.ShowDesktopIcons(window.Board.Match, true);
         };
+        TaskScheduler.UnobservedTaskException += (_, e) =>
+        {
+            Log.Write("unobserved task: " + e.Exception.GetBaseException().Message);
+            e.SetObserved();
+        };
         window.PinRequested = Pin;
         window.MatchRequested = () => ApplyToWindows(window);
         window.RestoreRequested = () => ApplyToWindows(window, restore: true);

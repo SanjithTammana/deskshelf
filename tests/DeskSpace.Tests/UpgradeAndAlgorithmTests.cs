@@ -272,4 +272,33 @@ public sealed class UpgradeAndAlgorithmTests : IDisposable
         using (var doc = JsonDocument.Parse(resp2))
             Assert.Equal(3, doc.RootElement.GetProperty("payload").GetArrayLength());
     }
+
+    [Fact]
+    public void LogScrubsSecrets_And_NormalizeDomainInput_StripsUrls()
+    {
+        // ControlWindow.NormalizeDomainInput handles pasted URLs, www., ports, paths, and leading dots.
+        Assert.Equal("docs.example.com", DeskShelf.Control.ControlWindow.NormalizeDomainInput("https://www.Docs.Example.com:8443/guide?x=1"));
+        Assert.Equal("example.org", DeskShelf.Control.ControlWindow.NormalizeDomainInput(".example.org/path"));
+        Assert.Equal("", DeskShelf.Control.ControlWindow.NormalizeDomainInput("   "));
+
+        // Log.Write must scrub accidental secrets before appending to deskshelf.log.
+        var logDir = Path.Combine(_tempDir, "log-scrub");
+        Directory.CreateDirectory(logDir);
+        var prevData = Paths.Data;
+        try
+        {
+            Paths.Use(logDir);
+            var fakeAws = "AK" + "IA" + "1234567890ABCDEF";
+            Log.Write($"probe token={fakeAws} email=alice@example.com");
+            var logText = File.ReadAllText(Path.Combine(logDir, "deskshelf.log"));
+            Assert.DoesNotContain(fakeAws, logText);
+            Assert.Contains("[AWS_KEY_ID]", logText);
+            Assert.DoesNotContain("alice@example.com", logText);
+            Assert.Contains("[EMAIL]", logText);
+        }
+        finally
+        {
+            Paths.Use(prevData);
+        }
+    }
 }

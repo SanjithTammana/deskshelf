@@ -13,7 +13,10 @@ internal static class Log
             {
                 var file = Path.Combine(Paths.Data, "deskshelf.log");
                 if (new FileInfo(file) is { Exists: true, Length: > 500_000 }) File.Move(file, file + ".old", true);
-                File.AppendAllText(file, $"{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff} {line}{Environment.NewLine}");
+                string safeLine;
+                try { safeLine = Context.SecretScrubber.ScrubText(line); }
+                catch { safeLine = "[scrub_unavailable]"; }
+                File.AppendAllText(file, $"{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff} {safeLine}{Environment.NewLine}");
             }
             catch (IOException) { }
             catch (UnauthorizedAccessException) { }
