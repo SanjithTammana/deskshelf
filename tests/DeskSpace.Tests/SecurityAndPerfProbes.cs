@@ -47,7 +47,9 @@ public sealed class SecurityAndPerfProbes
                 var actualSddl = Marshal.PtrToStringUni(sddlPtr) ?? "";
                 _out.WriteLine("Live pipe kernel SDDL: " + actualSddl);
                 var userSid = WindowsIdentity.GetCurrent().User!.Value;
-                Assert.Contains(userSid, actualSddl);
+                var isLocalAdminAlias = userSid.EndsWith("-500", StringComparison.Ordinal) && actualSddl.Contains(";;;LA)", StringComparison.Ordinal);
+                Assert.True(actualSddl.Contains(userSid, StringComparison.Ordinal) || isLocalAdminAlias,
+                    $"Expected user SID {userSid} (or LA alias for RID -500) in live SDDL: {actualSddl}");
                 Assert.DoesNotContain("S-1-15-2-1", actualSddl);
                 Assert.DoesNotContain("WD", actualSddl);
                 Assert.True(actualSddl.Contains("NWNR", StringComparison.Ordinal) || actualSddl.Contains("NRNW", StringComparison.Ordinal),

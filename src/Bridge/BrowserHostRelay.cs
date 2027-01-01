@@ -92,9 +92,9 @@ internal static class BrowserHostRelay
             catch { }
             finally
             {
-                // Allow any in-flight reply to return before tearing down on clean stdin EOF (< 400 ms).
+                // Allow any in-flight reply to return before tearing down on clean stdin EOF (1500 ms cap for cold 2-vCPU CI runners; wakes immediately on reply).
                 if (Volatile.Read(ref inFlight) > 0)
-                    allDrained.Wait(TimeSpan.FromMilliseconds(400), ct);
+                    allDrained.Wait(TimeSpan.FromMilliseconds(1500), ct);
                 linked.Cancel();
             }
         }, linked.Token);

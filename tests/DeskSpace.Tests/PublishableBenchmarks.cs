@@ -34,7 +34,8 @@ public sealed class PublishableBenchmarks
         var preregPath = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", "benchmarks", "prereg.json"));
         const string expectedHash = "3b82ba991b2cc3d62bd01573b6dc19ad66f2830401bbd710f24eb44108818a2a";
         Assert.True(File.Exists(preregPath), $"Missing repo-relative prereg.json at {preregPath}");
-        var hash = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(preregPath))).ToLowerInvariant();
+        var canonicalBytes = System.Text.Encoding.UTF8.GetBytes(File.ReadAllText(preregPath).Replace("\r\n", "\n"));
+        var hash = Convert.ToHexString(SHA256.HashData(canonicalBytes)).ToLowerInvariant();
         _out.WriteLine($"prereg.json SHA-256: {hash}");
         Assert.Equal(expectedHash, hash);
 
