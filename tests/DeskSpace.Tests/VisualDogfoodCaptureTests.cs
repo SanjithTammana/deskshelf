@@ -205,7 +205,7 @@ public sealed class VisualDogfoodCaptureTests : IDisposable
         var dv = new DrawingVisual();
         using (var dc = dv.RenderOpen())
         {
-            dc.DrawRectangle(win.Background, null, new Rect(0, 0, win.ActualWidth, win.ActualHeight));
+            dc.DrawRectangle(new SolidColorBrush(Color.FromRgb(11, 11, 14)), null, new Rect(0, 0, win.ActualWidth, win.ActualHeight));
             dc.DrawRectangle(new VisualBrush(root), null, new Rect(0, 0, win.ActualWidth, win.ActualHeight));
         }
         rtb.Render(dv);

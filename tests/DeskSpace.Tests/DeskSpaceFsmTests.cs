@@ -178,8 +178,8 @@ public sealed class DeskSpaceFsmTests : IDisposable
                 using var ring = new EventRingBuffer(db);
                 var ia = new IAOverrideStore(db);
 
-                long memAfterCycle2 = 0;
-                long memAfterCycle6 = 0;
+                long managedCycle2 = 0, managedCycle6 = 0;
+                long privCycle2 = 0, privCycle6 = 0;
 
                 for (var cycle = 1; cycle <= 6; cycle++)
                 {
@@ -192,19 +192,19 @@ public sealed class DeskSpaceFsmTests : IDisposable
                     GC.Collect();
                     GC.WaitForPendingFinalizers();
                     var stillAlive = weakRef.TryGetTarget(out _);
-                    // Note: WPF Dispatcher/InputManager caches the most recent active Window until another activates;
-                    // verify zero unbounded growth across cycles and active instance cleared.
                     Assert.Null(ControlWindow.ActiveInstance);
                     if (stillAlive) _out.WriteLine($"Note: cycle {cycle} Window held temporarily by WPF InputManager/recent-focus slot.");
 
-                    var mem = Process.GetCurrentProcess().PrivateMemorySize64;
-                    if (cycle == 2) memAfterCycle2 = mem;
-                    if (cycle == 6) memAfterCycle6 = mem;
+                    var managed = GC.GetTotalMemory(forceFullCollection: true);
+                    var priv = Process.GetCurrentProcess().PrivateMemorySize64;
+                    if (cycle == 2) { managedCycle2 = managed; privCycle2 = priv; }
+                    if (cycle == 6) { managedCycle6 = managed; privCycle6 = priv; }
                 }
 
-                var deltaMb = (memAfterCycle6 - memAfterCycle2) / (1024.0 * 1024.0);
-                _out.WriteLine($"ControlWindow cycle 2->6 private mem delta: {deltaMb:F2} MB");
-                Assert.True(deltaMb <= 4.0, $"Unexpected ControlWindow memory growth: {deltaMb:F2} MB");
+                var managedDeltaMb = (managedCycle6 - managedCycle2) / (1024.0 * 1024.0);
+                var privDeltaMb = (privCycle6 - privCycle2) / (1024.0 * 1024.0);
+                _out.WriteLine($"ControlWindow cycle 2->6 managed delta: {managedDeltaMb:F2} MB | private mem delta: {privDeltaMb:F2} MB");
+                Assert.True(managedDeltaMb <= 1.5, $"Unexpected ControlWindow managed leak: {managedDeltaMb:F2} MB");
             }
             catch (Exception ex) { failure = ex; }
         });

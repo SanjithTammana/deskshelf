@@ -3,6 +3,8 @@ using System.Diagnostics;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
 using DeskShelf.Bridge;
@@ -13,31 +15,33 @@ namespace DeskShelf.Control;
 
 internal sealed record DiscardDomainItem(string Domain, bool Protected)
 {
-    public string Label => Protected ? $"{Domain}  [PROTECTED VETO]" : $"{Domain}  [Eligible for LHD sleep]";
+    public string DomainUpper => Domain;
+    public string StatusTag => Protected ? "PROTECTED" : "ELIGIBLE";
 }
 
 internal sealed record IaRuleItem(string Primitive, string TargetKey, string ValueJson, long Rev)
 {
-    public string Display => $"[{Primitive}] {TargetKey} = {ValueJson}  (rev {Rev})";
+    public string Display => $"{TargetKey}  =  {ValueJson}";
+    public string Meta => $"{Primitive.ToUpperInvariant()}  ·  REV {Rev}";
 }
 
 /// <summary>
-/// DeskSpace Control local hub (Track U).
-/// Every tab and button is wired end-to-end to real local state (FTS5 search, compaction, scrubbed handoff export,
-/// HKCU bridge registration, tab-sleep vetoes, and Maru IA rules).
-/// Enforces strict Unload-on-Close: OnClosed stops timers, detaches all event handlers, clears DataContext &amp;
-/// collections, and clears static _activeWindow via ReferenceEquals (never Hide()).
+/// DeskSpace Control — frameless DeskShelf-native panel using Look.* design tokens.
+/// Zero white WPF tab strips, zero white scrollbars, zero white comboboxes, zero visual clutter.
+/// Strict Unload-on-Close: stops timers, detaches events, clears items &amp; Content, clears static _activeWindow.
 /// </summary>
 internal sealed class ControlWindow : Window
 {
     private static ControlWindow? _activeWindow;
-    private static readonly SolidColorBrush BgBrush = Freeze(new SolidColorBrush(Color.FromRgb(16, 16, 20)));
-    private static readonly SolidColorBrush CardBrush = Freeze(new SolidColorBrush(Color.FromRgb(24, 24, 30)));
-    private static readonly SolidColorBrush InputBgBrush = Freeze(new SolidColorBrush(Color.FromRgb(32, 32, 40)));
-    private static readonly SolidColorBrush BorderBrushDef = Freeze(new SolidColorBrush(Color.FromRgb(64, 64, 76)));
-    private static readonly SolidColorBrush FgBrush = Freeze(new SolidColorBrush(Color.FromRgb(244, 244, 246)));
-    private static readonly SolidColorBrush MutedBrush = Freeze(new SolidColorBrush(Color.FromRgb(161, 161, 170)));
-    private static readonly SolidColorBrush AccentBrush = Freeze(new SolidColorBrush(Color.FromRgb(215, 25, 33)));
+    private static readonly string[] Primitives =
+    {
+        IaPrimitive.Partition,
+        IaPrimitive.Hierarchy,
+        IaPrimitive.Order,
+        IaPrimitive.Vocabulary
+    };
+    private static readonly string[] PrimitiveLabels = { "PARTITION", "HIERARCHY", "ORDER", "VOCAB" };
+    private static readonly string[] NavLabels = { "FEED", "POLICIES", "SLEEP", "RULES" };
 
     private readonly ContextDb? _db;
     private readonly EventRingBuffer? _ring;
@@ -48,32 +52,24 @@ internal sealed class ControlWindow : Window
     private readonly ObservableCollection<DiscardDomainItem> _discardItems = new();
     private readonly ObservableCollection<IaRuleItem> _iaItems = new();
 
-    private readonly TextBlock _statusText;
-    private readonly TextBlock _metricsText;
+    private readonly TextBlock _dotText;
+    private readonly TextBlock _metaText;
     private readonly TextBlock _actionStatus;
     private readonly TextBlock _feedEmptyText;
     private readonly TextBlock _collectorsStatusText;
     private readonly TextBox _searchBox;
     private readonly TextBox _discardDomainBox;
-    private readonly ComboBox _iaPrimitiveBox;
     private readonly TextBox _iaTargetBox;
     private readonly TextBox _iaValueBox;
     private readonly ListBox _feedList;
     private readonly ListBox _discardList;
     private readonly ListBox _iaList;
     private readonly Button _pauseBtn;
-    private readonly Button _wipeBtn;
-    private readonly Button _searchBtn;
-    private readonly Button _clearSearchBtn;
-    private readonly Button _delFeedBtn;
-    private readonly Button _compactBtn;
-    private readonly Button _exportHandoffBtn;
-    private readonly Button _registerBridgeBtn;
-    private readonly Button _protectDomainBtn;
-    private readonly Button _allowDomainBtn;
-    private readonly Button _addRuleBtn;
-    private readonly Button _delRuleBtn;
+    private readonly Button[] _navPills = new Button[4];
+    private readonly Button[] _primPills = new Button[4];
+    private readonly Border _header;
     private readonly TabControl _tabs;
+    private string _selectedPrimitive = IaPrimitive.Partition;
     private string _activeQuery = "";
     private bool _closed;
 
@@ -115,288 +111,340 @@ internal sealed class ControlWindow : Window
         _onWipeBroadcast = onWipeBroadcast;
 
         Title = "DeskSpace Control";
-        Width = 780;
-        Height = 580;
-        MinWidth = 620;
-        MinHeight = 440;
+        Width = 760;
+        Height = 560;
+        WindowStyle = WindowStyle.None;
+        AllowsTransparency = true;
+        Background = Brushes.Transparent;
+        ResizeMode = ResizeMode.NoResize;
+        UseLayoutRounding = true;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
+        Foreground = Look.Ink;
 
-        var bg = BgBrush;
-        var card = CardBrush;
-        var inputBg = InputBgBrush;
-        var fg = FgBrush;
-        var muted = MutedBrush;
-        var accent = AccentBrush;
-        Background = bg;
-        Foreground = fg;
+        var scrollStyle = Look.ScrollStyle();
+        var itemStyle = BuildItemStyle();
 
-        var root = new Grid { Margin = new Thickness(18) };
-        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        var root = new Grid();
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // Header
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // Segmented pill nav
+        root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) }); // Tab content
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // Quiet footer
 
-        // Header
-        var header = new DockPanel { Margin = new Thickness(0, 0, 0, 12) };
-        var titleStack = new StackPanel();
-        titleStack.Children.Add(new TextBlock { Text = "DeskSpace Control", FontSize = 20, FontWeight = FontWeights.SemiBold, Foreground = fg });
-        _statusText = new TextBlock { Text = "Local-only • Zero cloud • Optional", FontSize = 12, Foreground = muted };
-        titleStack.Children.Add(_statusText);
-        DockPanel.SetDock(titleStack, Dock.Left);
-        header.Children.Add(titleStack);
+        // ---- Draggable DeskShelf Header ----
+        _header = new Border { Background = Brushes.Transparent, Cursor = Cursors.SizeAll, Margin = new Thickness(0, 0, 0, 14) };
+        _header.MouseLeftButtonDown += OnHeaderDrag;
+        var headDock = new DockPanel();
 
-        var actions = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
-        _pauseBtn = MakeButton("Pause All", card, fg);
-        _pauseBtn.Click += OnPauseClick;
-        _wipeBtn = MakeButton("Wipe All Data", accent, fg);
-        _wipeBtn.Margin = new Thickness(8, 0, 0, 0);
-        _wipeBtn.Click += OnWipeClick;
-        actions.Children.Add(_pauseBtn);
-        actions.Children.Add(_wipeBtn);
-        header.Children.Add(actions);
-        Grid.SetRow(header, 0);
-        root.Children.Add(header);
+        var rightControls = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        _pauseBtn = Look.Button("PAUSE", () => OnPauseClick(null, new RoutedEventArgs()), radius: 14);
+        _pauseBtn.Padding = new Thickness(12, 5, 12, 5);
+        _pauseBtn.Margin = new Thickness(0, 0, 6, 0);
 
-        // Metrics bar
-        var metricsBorder = new Border { Background = card, CornerRadius = new CornerRadius(10), Padding = new Thickness(12, 8, 12, 8), Margin = new Thickness(0, 0, 0, 12) };
-        _metricsText = new TextBlock { FontSize = 12, Foreground = muted, Text = "RAM: — | DB: — | Pending: 0 | Flushes: 0" };
-        metricsBorder.Child = _metricsText;
-        Grid.SetRow(metricsBorder, 1);
-        root.Children.Add(metricsBorder);
+        var wipeBtn = Look.Button(Look.Text("WIPE", 10, Look.Red), () => OnWipeClick(null, new RoutedEventArgs()), radius: 14);
+        wipeBtn.Padding = new Thickness(12, 5, 12, 5);
+        wipeBtn.Margin = new Thickness(0, 0, 8, 0);
 
-        _tabs = new TabControl { Background = bg, Foreground = fg, BorderThickness = new Thickness(0) };
+        var closeBtn = Look.Button("×", Close, radius: 12);
+        closeBtn.Width = 26;
+        closeBtn.Height = 26;
+        closeBtn.Padding = new Thickness(0, 0, 0, 2);
 
-        // ---- Tab 1: Tracked Feed (with live FTS5 search & delete) ----
-        var feedGrid = new Grid { Margin = new Thickness(0, 8, 0, 0) };
+        rightControls.Children.Add(_pauseBtn);
+        rightControls.Children.Add(wipeBtn);
+        rightControls.Children.Add(closeBtn);
+        DockPanel.SetDock(rightControls, Dock.Right);
+        headDock.Children.Add(rightControls);
+
+        var leftTitle = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+        var titleRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        titleRow.Children.Add(Look.Text("⠿  DESKSPACE", 13, Look.Ink));
+        _dotText = Look.Text("  ●", 10, Look.Red);
+        titleRow.Children.Add(_dotText);
+        leftTitle.Children.Add(titleRow);
+
+        _metaText = Look.Text("ACTIVE  ·  0.0 MB / 50 MB  ·  LOCAL", 9.5, Look.Dim);
+        _metaText.Margin = new Thickness(0, 4, 0, 0);
+        leftTitle.Children.Add(_metaText);
+        headDock.Children.Add(leftTitle);
+
+        _header.Child = headDock;
+        Grid.SetRow(_header, 0);
+        root.Children.Add(_header);
+
+        // ---- Segmented Pill Nav (replaces ugly white WPF tab header strip) ----
+        var navGrid = new UniformGrid { Columns = 4, Rows = 1 };
+        for (var i = 0; i < 4; i++)
+        {
+            var idx = i;
+            var pill = BuildSegPill(NavLabels[i], () => { if (_tabs is not null) _tabs.SelectedIndex = idx; });
+            _navPills[i] = pill;
+            navGrid.Children.Add(pill);
+        }
+        var navTrack = new Border
+        {
+            BorderBrush = Look.Edge,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(14),
+            Padding = new Thickness(3),
+            Margin = new Thickness(0, 0, 0, 14),
+            Child = navGrid
+        };
+        Grid.SetRow(navTrack, 1);
+        root.Children.Add(navTrack);
+
+        // ---- Headless TabControl (content presenter only — zero default WPF tab chrome) ----
+        _tabs = new TabControl
+        {
+            Background = Brushes.Transparent,
+            BorderThickness = new Thickness(0),
+            Padding = new Thickness(0),
+            Template = BuildHeadlessTabControlTemplate()
+        };
+        _tabs.SelectionChanged += OnTabSelectionChanged;
+
+        // ---- Tab 1: FEED ----
+        var feedGrid = new Grid();
         feedGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         feedGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         feedGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
-        var searchBar = new DockPanel { Margin = new Thickness(0, 0, 0, 8) };
-        _clearSearchBtn = MakeButton("Clear", card, fg);
-        _clearSearchBtn.Margin = new Thickness(6, 0, 0, 0);
-        _clearSearchBtn.Click += OnClearSearchClick;
-        DockPanel.SetDock(_clearSearchBtn, Dock.Right);
-        searchBar.Children.Add(_clearSearchBtn);
+        var searchRow = new DockPanel { Margin = new Thickness(0, 0, 0, 10) };
+        var clearBtn = Look.Button("CLEAR", () => OnClearSearchClick(null, new RoutedEventArgs()), radius: 12);
+        clearBtn.Padding = new Thickness(12, 7, 12, 7);
+        clearBtn.Margin = new Thickness(6, 0, 0, 0);
+        DockPanel.SetDock(clearBtn, Dock.Right);
+        searchRow.Children.Add(clearBtn);
 
-        _searchBtn = MakeButton("Search FTS", accent, fg);
-        _searchBtn.Margin = new Thickness(6, 0, 0, 0);
-        _searchBtn.Click += OnSearchClick;
-        DockPanel.SetDock(_searchBtn, Dock.Right);
-        searchBar.Children.Add(_searchBtn);
+        var searchBtn = Look.Button("SEARCH", () => OnSearchClick(null, new RoutedEventArgs()), filled: true, radius: 12);
+        searchBtn.Padding = new Thickness(14, 7, 14, 7);
+        searchBtn.Margin = new Thickness(6, 0, 0, 0);
+        DockPanel.SetDock(searchBtn, Dock.Right);
+        searchRow.Children.Add(searchBtn);
 
-        _searchBox = MakeTextBox(inputBg, fg, "Filter local entities via FTS5…");
-        searchBar.Children.Add(_searchBox);
-        Grid.SetRow(searchBar, 0);
-        feedGrid.Children.Add(searchBar);
+        _searchBox = BuildMonoInput("Search local FTS5 index…");
+        searchRow.Children.Add(WrapInput(_searchBox));
+        Grid.SetRow(searchRow, 0);
+        feedGrid.Children.Add(searchRow);
 
-        var feedContainer = new Grid();
+        var feedCard = new Border { Background = Brushes.Transparent, BorderBrush = Look.Edge, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(14), Padding = new Thickness(4) };
+        var feedInner = new Grid();
         _feedList = new ListBox
         {
             ItemsSource = _feedItems,
-            Background = card,
-            Foreground = fg,
-            BorderThickness = new Thickness(0)
+            Background = Brushes.Transparent,
+            BorderThickness = new Thickness(0),
+            ItemContainerStyle = itemStyle,
+            ItemTemplate = BuildFeedTemplate()
         };
+        _feedList.Resources[typeof(ScrollBar)] = scrollStyle;
         VirtualizingPanel.SetIsVirtualizing(_feedList, true);
         VirtualizingPanel.SetVirtualizationMode(_feedList, VirtualizationMode.Recycling);
-        _feedList.ItemTemplate = BuildFeedTemplate(fg, muted);
-        feedContainer.Children.Add(_feedList);
+        feedInner.Children.Add(_feedList);
 
-        _feedEmptyText = new TextBlock
+        _feedEmptyText = Look.Text("No tracked entries yet.", 11, Look.Dim);
+        _feedEmptyText.HorizontalAlignment = HorizontalAlignment.Center;
+        _feedEmptyText.VerticalAlignment = VerticalAlignment.Center;
+        _feedEmptyText.IsHitTestVisible = false;
+        feedInner.Children.Add(_feedEmptyText);
+        feedCard.Child = feedInner;
+        Grid.SetRow(feedCard, 1);
+        feedGrid.Children.Add(feedCard);
+
+        var delFeedBtn = Look.Button("DELETE SELECTED", () => OnDeleteSelectedClick(null, new RoutedEventArgs()), radius: 12);
+        delFeedBtn.HorizontalAlignment = HorizontalAlignment.Right;
+        delFeedBtn.Padding = new Thickness(12, 6, 12, 6);
+        delFeedBtn.Margin = new Thickness(0, 10, 0, 0);
+        Grid.SetRow(delFeedBtn, 2);
+        feedGrid.Children.Add(delFeedBtn);
+        _tabs.Items.Add(new TabItem { Header = "FEED", Content = feedGrid });
+
+        // ---- Tab 2: POLICIES ----
+        var policiesStack = new StackPanel();
+        var collectorRows = new StackPanel();
+        string[] items =
         {
-            Text = "No tracked entries yet. Activity appears here while tracking is active.",
-            Foreground = muted,
-            FontSize = 12,
-            HorizontalAlignment = HorizontalAlignment.Center,
-            VerticalAlignment = VerticalAlignment.Center,
-            IsHitTestVisible = false
+            "WINEVENT FOREGROUND HOOK  ·  0% idle polling",
+            "IDE STATE ADAPTERS  ·  VS Code / Cursor / Windsurf / JetBrains",
+            "DIRECT .GIT/HEAD READER  ·  zero git.exe spawns, UNC-blocked",
+            "OFFICE ROT & PDF CORRELATOR  ·  local metadata only",
+            "ISOLATED-WORLD EXTRACTOR  ·  opt-in, 0 DOM mutations",
+            "STAGE 3 LOCAL AI  ·  OFF by default (idle-evicted worker)"
         };
-        feedContainer.Children.Add(_feedEmptyText);
-        Grid.SetRow(feedContainer, 1);
-        feedGrid.Children.Add(feedContainer);
-
-        _delFeedBtn = MakeButton("Delete Selected Item", card, fg);
-        _delFeedBtn.HorizontalAlignment = HorizontalAlignment.Right;
-        _delFeedBtn.Margin = new Thickness(0, 8, 0, 0);
-        _delFeedBtn.Click += OnDeleteSelectedClick;
-        Grid.SetRow(_delFeedBtn, 2);
-        feedGrid.Children.Add(_delFeedBtn);
-        _tabs.Items.Add(new TabItem { Header = "Tracked Feed", Content = feedGrid });
-
-        // ---- Tab 2: Collectors & Policies (real actions: Compact, Export Handoff, Register Bridge) ----
-        var collectorsStack = new StackPanel { Margin = new Thickness(0, 8, 0, 0) };
-        collectorsStack.Children.Add(new Border
+        for (var i = 0; i < items.Length; i++)
         {
-            Background = card,
-            CornerRadius = new CornerRadius(8),
-            Padding = new Thickness(14),
-            Child = new TextBlock
-            {
-                Foreground = muted,
-                TextWrapping = TextWrapping.Wrap,
-                LineHeight = 20,
-                Text = "Active Stage 1 Collectors (zero-UIA Electron deny-list enforced):\n" +
-                       "• WinEvent foreground/title hook (0% idle polling)\n" +
-                       "• VS Code / Cursor / Windsurf & JetBrains local state adapters\n" +
-                       "• Direct .git/HEAD reader (zero git.exe spawns, UNC-blocked)\n" +
-                       "• Office COM ROT & PDF/Jump List correlator\n" +
-                       "• Opt-in ISOLATED-world browser snapshot extractor (requires host grant)\n" +
-                       "• Stage 3 Local AI: OFF by default (idle-evicted worker)"
-            }
+            var row = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, i == 0 ? 0 : 8, 0, 0) };
+            row.Children.Add(Look.Text("●  ", 9, i == items.Length - 1 ? Look.Dim : Look.Red));
+            var txt = Look.Text(items[i], 10.5, i == items.Length - 1 ? Look.Dim : Look.Ink);
+            row.Children.Add(txt);
+            collectorRows.Children.Add(row);
+        }
+        policiesStack.Children.Add(new Border
+        {
+            BorderBrush = Look.Edge,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(14),
+            Padding = new Thickness(16, 14, 16, 14),
+            Child = collectorRows
         });
 
-        var opsRow = new WrapPanel { Margin = new Thickness(0, 12, 0, 0) };
-        _compactBtn = MakeButton("Compact DB Now", card, fg);
-        _compactBtn.Margin = new Thickness(0, 0, 8, 8);
-        _compactBtn.Click += OnCompactClick;
-        _exportHandoffBtn = MakeButton("Export Scrubbed Handoff", card, fg);
-        _exportHandoffBtn.Margin = new Thickness(0, 0, 8, 8);
-        _exportHandoffBtn.Click += OnExportHandoffClick;
-        _registerBridgeBtn = MakeButton("Register Browser Bridge (HKCU)", accent, fg);
-        _registerBridgeBtn.Margin = new Thickness(0, 0, 8, 8);
-        _registerBridgeBtn.Click += OnRegisterBridgeClick;
-        opsRow.Children.Add(_compactBtn);
-        opsRow.Children.Add(_exportHandoffBtn);
-        opsRow.Children.Add(_registerBridgeBtn);
-        collectorsStack.Children.Add(opsRow);
+        var opsRow = new WrapPanel { Margin = new Thickness(0, 16, 0, 0) };
+        var compactBtn = Look.Button("COMPACT DB", () => OnCompactClick(null, new RoutedEventArgs()), radius: 12);
+        compactBtn.Padding = new Thickness(14, 8, 14, 8);
+        compactBtn.Margin = new Thickness(0, 0, 8, 8);
+        var exportBtn = Look.Button("EXPORT HANDOFF", () => OnExportHandoffClick(null, new RoutedEventArgs()), radius: 12);
+        exportBtn.Padding = new Thickness(14, 8, 14, 8);
+        exportBtn.Margin = new Thickness(0, 0, 8, 8);
+        var bridgeBtn = Look.Button("REGISTER BRIDGE", () => OnRegisterBridgeClick(null, new RoutedEventArgs()), filled: true, radius: 12);
+        bridgeBtn.Padding = new Thickness(14, 8, 14, 8);
+        bridgeBtn.Margin = new Thickness(0, 0, 8, 8);
+        opsRow.Children.Add(compactBtn);
+        opsRow.Children.Add(exportBtn);
+        opsRow.Children.Add(bridgeBtn);
+        policiesStack.Children.Add(opsRow);
 
-        _collectorsStatusText = new TextBlock
-        {
-            Foreground = fg,
-            FontSize = 12,
-            Margin = new Thickness(2, 6, 0, 0),
-            TextWrapping = TextWrapping.Wrap,
-            Text = "Ready — all maintenance operations run locally with zero network calls."
-        };
-        collectorsStack.Children.Add(_collectorsStatusText);
-        _tabs.Items.Add(new TabItem { Header = "Collectors & Policies", Content = collectorsStack });
+        _collectorsStatusText = Look.Text("ALL MAINTENANCE RUNS LOCALLY  ·  ZERO NETWORK CALLS", 10, Look.Dim);
+        _collectorsStatusText.TextWrapping = TextWrapping.Wrap;
+        _collectorsStatusText.Margin = new Thickness(2, 8, 0, 0);
+        policiesStack.Children.Add(_collectorsStatusText);
+        _tabs.Items.Add(new TabItem { Header = "POLICIES", Content = policiesStack });
 
-        // ---- Tab 3: Auto Discardable (interactive domain vetoes backed by IAOverrideStore) ----
-        var discardGrid = new Grid { Margin = new Thickness(0, 8, 0, 0) };
-        discardGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        discardGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        discardGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        // ---- Tab 3: SLEEP (Auto Discardable) ----
+        var sleepGrid = new Grid();
+        sleepGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        sleepGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        sleepGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
 
-        discardGrid.Children.Add(new Border
-        {
-            Background = card,
-            CornerRadius = new CornerRadius(8),
-            Padding = new Thickness(12),
-            Margin = new Thickness(0, 0, 0, 8),
-            Child = new TextBlock
-            {
-                Foreground = muted,
-                FontSize = 12,
-                TextWrapping = TextWrapping.Wrap,
-                Text = "Hard vetoes always protected: Active Tab • Pinned • Audio Playing • Dirty Form • Anti-Bot Challenge.\nAdd domain-level sleep vetoes below (persisted in encrypted ia_overrides)."
-            }
-        });
+        var vetoes = Look.Text("HARD VETOES  ·  ACTIVE  ·  PINNED  ·  AUDIO  ·  DIRTY FORM  ·  CHALLENGE", 9.5, Look.Dim);
+        vetoes.Margin = new Thickness(2, 0, 0, 12);
+        Grid.SetRow(vetoes, 0);
+        sleepGrid.Children.Add(vetoes);
 
-        var discardBar = new DockPanel { Margin = new Thickness(0, 0, 0, 8) };
-        _allowDomainBtn = MakeButton("Allow Sleep", card, fg);
-        _allowDomainBtn.Margin = new Thickness(6, 0, 0, 0);
-        _allowDomainBtn.Click += OnAllowDomainClick;
-        DockPanel.SetDock(_allowDomainBtn, Dock.Right);
-        discardBar.Children.Add(_allowDomainBtn);
+        var sleepBar = new DockPanel { Margin = new Thickness(0, 0, 0, 10) };
+        var allowBtn = Look.Button("ALLOW", () => OnAllowDomainClick(null, new RoutedEventArgs()), radius: 12);
+        allowBtn.Padding = new Thickness(12, 7, 12, 7);
+        allowBtn.Margin = new Thickness(6, 0, 0, 0);
+        DockPanel.SetDock(allowBtn, Dock.Right);
+        sleepBar.Children.Add(allowBtn);
 
-        _protectDomainBtn = MakeButton("Protect Domain (Veto)", accent, fg);
-        _protectDomainBtn.Margin = new Thickness(6, 0, 0, 0);
-        _protectDomainBtn.Click += OnProtectDomainClick;
-        DockPanel.SetDock(_protectDomainBtn, Dock.Right);
-        discardBar.Children.Add(_protectDomainBtn);
+        var protectBtn = Look.Button("PROTECT", () => OnProtectDomainClick(null, new RoutedEventArgs()), filled: true, radius: 12);
+        protectBtn.Padding = new Thickness(14, 7, 14, 7);
+        protectBtn.Margin = new Thickness(6, 0, 0, 0);
+        DockPanel.SetDock(protectBtn, Dock.Right);
+        sleepBar.Children.Add(protectBtn);
 
-        _discardDomainBox = MakeTextBox(inputBg, fg, "docs.example.com");
-        discardBar.Children.Add(_discardDomainBox);
-        Grid.SetRow(discardBar, 1);
-        discardGrid.Children.Add(discardBar);
+        _discardDomainBox = BuildMonoInput("docs.example.com");
+        sleepBar.Children.Add(WrapInput(_discardDomainBox));
+        Grid.SetRow(sleepBar, 1);
+        sleepGrid.Children.Add(sleepBar);
 
         _discardList = new ListBox
         {
             ItemsSource = _discardItems,
-            Background = card,
-            Foreground = fg,
+            Background = Brushes.Transparent,
             BorderThickness = new Thickness(0),
-            DisplayMemberPath = nameof(DiscardDomainItem.Label)
+            ItemContainerStyle = itemStyle,
+            ItemTemplate = BuildDiscardTemplate()
         };
-        Grid.SetRow(_discardList, 2);
-        discardGrid.Children.Add(_discardList);
-        _tabs.Items.Add(new TabItem { Header = "Auto Discardable", Content = discardGrid });
+        _discardList.Resources[typeof(ScrollBar)] = scrollStyle;
+        var sleepCard = new Border { BorderBrush = Look.Edge, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(14), Padding = new Thickness(4), Child = _discardList };
+        Grid.SetRow(sleepCard, 2);
+        sleepGrid.Children.Add(sleepCard);
+        _tabs.Items.Add(new TabItem { Header = "SLEEP", Content = sleepGrid });
 
-        // ---- Tab 4: IA Rules (live Maru override CRUD with tombstones) ----
-        var iaGrid = new Grid { Margin = new Thickness(0, 8, 0, 0) };
-        iaGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        iaGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-        iaGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        // ---- Tab 4: RULES (Maru IA overrides with 4-pill primitive selector — zero white ComboBox) ----
+        var rulesGrid = new Grid();
+        rulesGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        rulesGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        rulesGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        rulesGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
-        var iaBar = new Grid { Margin = new Thickness(0, 0, 0, 8) };
-        iaBar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(120) });
-        iaBar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        iaBar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        iaBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var primGrid = new UniformGrid { Columns = 4, Rows = 1 };
+        for (var i = 0; i < 4; i++)
+        {
+            var idx = i;
+            var pill = BuildSegPill(PrimitiveLabels[i], () => SelectPrimitive(Primitives[idx]));
+            _primPills[i] = pill;
+            primGrid.Children.Add(pill);
+        }
+        var primTrack = new Border
+        {
+            BorderBrush = Look.Edge,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(12),
+            Padding = new Thickness(2),
+            Margin = new Thickness(0, 0, 0, 8),
+            Child = primGrid
+        };
+        Grid.SetRow(primTrack, 0);
+        rulesGrid.Children.Add(primTrack);
 
-        _iaPrimitiveBox = new ComboBox { Background = inputBg, Foreground = Brushes.Black, Margin = new Thickness(0, 0, 6, 0), Padding = new Thickness(6, 4, 6, 4) };
-        _iaPrimitiveBox.Items.Add(IaPrimitive.Partition);
-        _iaPrimitiveBox.Items.Add(IaPrimitive.Hierarchy);
-        _iaPrimitiveBox.Items.Add(IaPrimitive.Order);
-        _iaPrimitiveBox.Items.Add(IaPrimitive.Vocabulary);
-        _iaPrimitiveBox.SelectedIndex = 0;
-        Grid.SetColumn(_iaPrimitiveBox, 0);
-        iaBar.Children.Add(_iaPrimitiveBox);
+        var iaInputs = new Grid { Margin = new Thickness(0, 0, 0, 10) };
+        iaInputs.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        iaInputs.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        iaInputs.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-        _iaTargetBox = MakeTextBox(inputBg, fg, "target.example");
-        _iaTargetBox.Margin = new Thickness(0, 0, 6, 0);
-        Grid.SetColumn(_iaTargetBox, 1);
-        iaBar.Children.Add(_iaTargetBox);
+        _iaTargetBox = BuildMonoInput("target.example");
+        var targetWrap = WrapInput(_iaTargetBox);
+        targetWrap.Margin = new Thickness(0, 0, 6, 0);
+        Grid.SetColumn(targetWrap, 0);
+        iaInputs.Children.Add(targetWrap);
 
-        _iaValueBox = MakeTextBox(inputBg, fg, "{\"group\":\"dev\"}");
-        _iaValueBox.Margin = new Thickness(0, 0, 6, 0);
-        Grid.SetColumn(_iaValueBox, 2);
-        iaBar.Children.Add(_iaValueBox);
+        _iaValueBox = BuildMonoInput("{\"group\":\"dev\"}");
+        var valueWrap = WrapInput(_iaValueBox);
+        valueWrap.Margin = new Thickness(0, 0, 6, 0);
+        Grid.SetColumn(valueWrap, 1);
+        iaInputs.Children.Add(valueWrap);
 
-        _addRuleBtn = MakeButton("Add Rule", accent, fg);
-        _addRuleBtn.Click += OnAddRuleClick;
-        Grid.SetColumn(_addRuleBtn, 3);
-        iaBar.Children.Add(_addRuleBtn);
-        Grid.SetRow(iaBar, 0);
-        iaGrid.Children.Add(iaBar);
+        var addRuleBtn = Look.Button("ADD", () => OnAddRuleClick(null, new RoutedEventArgs()), filled: true, radius: 12);
+        addRuleBtn.Padding = new Thickness(14, 7, 14, 7);
+        Grid.SetColumn(addRuleBtn, 2);
+        iaInputs.Children.Add(addRuleBtn);
+        Grid.SetRow(iaInputs, 1);
+        rulesGrid.Children.Add(iaInputs);
 
         _iaList = new ListBox
         {
             ItemsSource = _iaItems,
-            Background = card,
-            Foreground = fg,
+            Background = Brushes.Transparent,
             BorderThickness = new Thickness(0),
-            DisplayMemberPath = nameof(IaRuleItem.Display)
+            ItemContainerStyle = itemStyle,
+            ItemTemplate = BuildIaTemplate()
         };
-        Grid.SetRow(_iaList, 1);
-        iaGrid.Children.Add(_iaList);
+        _iaList.Resources[typeof(ScrollBar)] = scrollStyle;
+        var iaCard = new Border { BorderBrush = Look.Edge, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(14), Padding = new Thickness(4), Child = _iaList };
+        Grid.SetRow(iaCard, 2);
+        rulesGrid.Children.Add(iaCard);
 
-        _delRuleBtn = MakeButton("Delete Selected Rule (Tombstone)", card, fg);
-        _delRuleBtn.HorizontalAlignment = HorizontalAlignment.Right;
-        _delRuleBtn.Margin = new Thickness(0, 8, 0, 0);
-        _delRuleBtn.Click += OnDeleteRuleClick;
-        Grid.SetRow(_delRuleBtn, 2);
-        iaGrid.Children.Add(_delRuleBtn);
-        _tabs.Items.Add(new TabItem { Header = "IA Rules", Content = iaGrid });
+        var delRuleBtn = Look.Button("DELETE SELECTED", () => OnDeleteRuleClick(null, new RoutedEventArgs()), radius: 12);
+        delRuleBtn.HorizontalAlignment = HorizontalAlignment.Right;
+        delRuleBtn.Padding = new Thickness(12, 6, 12, 6);
+        delRuleBtn.Margin = new Thickness(0, 10, 0, 0);
+        Grid.SetRow(delRuleBtn, 3);
+        rulesGrid.Children.Add(delRuleBtn);
+        _tabs.Items.Add(new TabItem { Header = "RULES", Content = rulesGrid });
 
         Grid.SetRow(_tabs, 2);
         root.Children.Add(_tabs);
 
-        var footerStack = new StackPanel { Margin = new Thickness(0, 10, 0, 0) };
-        _actionStatus = new TextBlock { FontSize = 11, Foreground = fg, Text = "" };
+        // ---- Quiet Minimal Footer ----
+        var footerStack = new StackPanel { Margin = new Thickness(0, 12, 0, 0) };
+        _actionStatus = Look.Text("", 10, Look.Ink);
+        _actionStatus.TextWrapping = TextWrapping.Wrap;
         footerStack.Children.Add(_actionStatus);
-        footerStack.Children.Add(new TextBlock
-        {
-            FontSize = 11,
-            Foreground = muted,
-            TextWrapping = TextWrapping.Wrap,
-            Text = "Threat model: SQLite3MC + DPAPI protects against offline theft & other local accounts, not active same-user infostealers. Closing this window unloads it completely."
-        });
+        var disclaimer = Look.Text("LOCAL SQLITE3MC  ·  DPAPI  ·  UNLOADS ON CLOSE", 9, Look.Dim);
+        disclaimer.Margin = new Thickness(0, 3, 0, 0);
+        disclaimer.TextWrapping = TextWrapping.Wrap;
+        footerStack.Children.Add(disclaimer);
         Grid.SetRow(footerStack, 3);
         root.Children.Add(footerStack);
 
-        Content = root;
+        var shell = Look.Panel(28);
+        shell.Padding = new Thickness(22, 18, 22, 16);
+        shell.Child = root;
+        Content = shell;
+
+        UpdateNavPillStyles();
+        UpdatePrimitivePillStyles();
 
         _refreshTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
         _refreshTimer.Tick += OnRefreshTick;
@@ -417,7 +465,7 @@ internal sealed class ControlWindow : Window
     internal void TriggerRegisterBridge() => OnRegisterBridgeClick(null, new RoutedEventArgs());
     internal void TriggerProtectDomain(string domain) { _discardDomainBox.Text = domain; OnProtectDomainClick(null, new RoutedEventArgs()); }
     internal void TriggerAllowDomain(string domain) { _discardDomainBox.Text = domain; OnAllowDomainClick(null, new RoutedEventArgs()); }
-    internal void TriggerAddIaRule(string primitive, string target, string valueJson) { _iaPrimitiveBox.SelectedItem = primitive; _iaTargetBox.Text = target; _iaValueBox.Text = valueJson; OnAddRuleClick(null, new RoutedEventArgs()); }
+    internal void TriggerAddIaRule(string primitive, string target, string valueJson) { SelectPrimitive(primitive); _iaTargetBox.Text = target; _iaValueBox.Text = valueJson; OnAddRuleClick(null, new RoutedEventArgs()); }
     internal void TriggerDeleteSelectedIaRule() => OnDeleteRuleClick(null, new RoutedEventArgs());
     internal void TriggerDeleteSelectedFeedItem() => OnDeleteSelectedClick(null, new RoutedEventArgs());
     internal void TriggerWipe() => OnWipeClick(null, new RoutedEventArgs());
@@ -426,11 +474,48 @@ internal sealed class ControlWindow : Window
     internal void SelectFirstDiscardDomain() { if (_discardList.Items.Count > 0) _discardList.SelectedIndex = 0; }
     internal void ForceRefresh() => RefreshNow();
 
+    private void SelectPrimitive(string primitive)
+    {
+        _selectedPrimitive = primitive;
+        UpdatePrimitivePillStyles();
+    }
+
+    private void UpdateNavPillStyles()
+    {
+        var sel = _tabs.SelectedIndex;
+        for (var i = 0; i < _navPills.Length; i++)
+        {
+            var active = i == sel;
+            _navPills[i].Background = active ? Look.Ink : Brushes.Transparent;
+            _navPills[i].Content = Look.Text(NavLabels[i], 9.5, active ? Look.OnInk : Look.Dim);
+        }
+    }
+
+    private void UpdatePrimitivePillStyles()
+    {
+        for (var i = 0; i < _primPills.Length; i++)
+        {
+            var active = string.Equals(Primitives[i], _selectedPrimitive, StringComparison.Ordinal);
+            _primPills[i].Background = active ? Look.Ink : Brushes.Transparent;
+            _primPills[i].Content = Look.Text(PrimitiveLabels[i], 9, active ? Look.OnInk : Look.Dim);
+        }
+    }
+
+    private void OnHeaderDrag(object? sender, MouseButtonEventArgs e)
+    {
+        if (e.LeftButton == MouseButtonState.Pressed)
+        {
+            try { DragMove(); } catch { }
+        }
+    }
+
+    private void OnTabSelectionChanged(object? sender, SelectionChangedEventArgs e) => UpdateNavPillStyles();
+
     private void OnPauseClick(object? sender, RoutedEventArgs e)
     {
         if (_ring is null) return;
         _ring.SetPaused(!_ring.IsPaused);
-        _actionStatus.Text = _ring.IsPaused ? "Tracking paused — zero writes." : "Tracking resumed.";
+        _actionStatus.Text = _ring.IsPaused ? "TRACKING PAUSED  ·  ZERO WRITES" : "TRACKING RESUMED";
         RefreshNow();
     }
 
@@ -452,14 +537,14 @@ internal sealed class ControlWindow : Window
         _feedItems.Clear();
         _discardItems.Clear();
         _iaItems.Clear();
-        _actionStatus.Text = "All tracked entities, snapshots, episodes, and keys wiped.";
+        _actionStatus.Text = "ALL TRACKED DATA & KEYS WIPED";
         RefreshNow();
     }
 
     private void OnSearchClick(object? sender, RoutedEventArgs e)
     {
         _activeQuery = (_searchBox.Text ?? "").Trim();
-        _actionStatus.Text = _activeQuery.Length > 0 ? $"FTS5 filter: \"{_activeQuery}\"" : "Showing latest tracked items.";
+        _actionStatus.Text = _activeQuery.Length > 0 ? $"FTS5 filter: \"{_activeQuery}\"" : "SHOWING LATEST ITEMS";
         RefreshNow();
     }
 
@@ -467,7 +552,7 @@ internal sealed class ControlWindow : Window
     {
         _activeQuery = "";
         _searchBox.Text = "";
-        _actionStatus.Text = "Search cleared.";
+        _actionStatus.Text = "SEARCH CLEARED";
         RefreshNow();
     }
 
@@ -475,12 +560,12 @@ internal sealed class ControlWindow : Window
     {
         if (_feedList.SelectedItem is not DeskShelf.Context.FeedEntry entry || _ring is null)
         {
-            _actionStatus.Text = "Select a feed entry first.";
+            _actionStatus.Text = "SELECT A FEED ENTRY FIRST";
             return;
         }
         _ring.DeleteEntityAndSuppress(entry.EntityId, entry.CanonicalKey);
         _feedItems.Remove(entry);
-        _actionStatus.Text = $"Deleted & suppressed: {entry.CanonicalKey}";
+        _actionStatus.Text = $"DELETED: {entry.CanonicalKey}";
         RefreshNow();
     }
 
@@ -489,8 +574,8 @@ internal sealed class ControlWindow : Window
         if (_db is null) return;
         _db.Compact(maxEntities: 500, vacuumPages: 64);
         var mb = _db.DbSizeBytes() / (1024.0 * 1024.0);
-        var msg = $"Compacted DB cleanly ({_db.EntityCount()} entities, {mb:F2} MB).";
-        _collectorsStatusText.Text = msg;
+        var msg = $"Compacted DB ({_db.EntityCount()} entities, {mb:F2} MB)";
+        _collectorsStatusText.Text = msg.ToUpperInvariant();
         _actionStatus.Text = msg;
         RefreshNow();
     }
@@ -511,13 +596,13 @@ internal sealed class ControlWindow : Window
                 recentItems: recent,
                 generatedAtUnixSec: DateTimeOffset.UtcNow.ToUnixTimeSeconds());
             File.WriteAllText(outPath, json, new System.Text.UTF8Encoding(false));
-            var msg = $"Exported scrubbed handoff: {outPath}";
-            _collectorsStatusText.Text = msg;
+            var msg = $"Exported scrubbed handoff: {Path.GetFileName(outPath)}";
+            _collectorsStatusText.Text = msg.ToUpperInvariant();
             _actionStatus.Text = msg;
         }
         catch (Exception ex)
         {
-            _collectorsStatusText.Text = $"Handoff export failed: {ex.Message}";
+            _collectorsStatusText.Text = $"HANDOFF FAILED: {ex.Message}";
         }
     }
 
@@ -528,7 +613,7 @@ internal sealed class ControlWindow : Window
             if (RegisterBridgeOverride is not null)
             {
                 var status = RegisterBridgeOverride();
-                _collectorsStatusText.Text = status;
+                _collectorsStatusText.Text = status.ToUpperInvariant();
                 _actionStatus.Text = status;
                 return;
             }
@@ -536,7 +621,7 @@ internal sealed class ControlWindow : Window
             var appDir = string.IsNullOrEmpty(selfPath) ? AppContext.BaseDirectory : Path.GetDirectoryName(Path.GetFullPath(selfPath))!;
             var hostExe = NativeMessagingInstaller.ResolvePreferredHostExe(appDir);
             var manifestDir = Path.Combine(Paths.Data, "deskspace");
-            var extId = new string('a', 32); // Replaceable when pinned extension manifest key is present
+            var extId = new string('a', 32);
             var extManifestPath = Path.Combine(appDir, "browser", "manifest.json");
             if (File.Exists(extManifestPath))
             {
@@ -546,13 +631,13 @@ internal sealed class ControlWindow : Window
             }
             var manifestPath = NativeMessagingInstaller.WriteHostManifest(manifestDir, hostExe, new[] { extId });
             NativeMessagingInstaller.RegisterAllBrowsers(manifestPath);
-            var msg = $"Registered HKCU Native Messaging for 5 browsers -> {Path.GetFileName(hostExe)}";
-            _collectorsStatusText.Text = msg;
+            var msg = $"Registered HKCU Native Messaging -> {Path.GetFileName(hostExe)}";
+            _collectorsStatusText.Text = msg.ToUpperInvariant();
             _actionStatus.Text = msg;
         }
         catch (Exception ex)
         {
-            _collectorsStatusText.Text = $"Bridge registration failed: {ex.Message}";
+            _collectorsStatusText.Text = $"BRIDGE REGISTRATION FAILED: {ex.Message}";
         }
     }
 
@@ -560,10 +645,10 @@ internal sealed class ControlWindow : Window
     {
         if (_iaStore is null) return;
         var domain = (_discardDomainBox.Text ?? "").Trim().ToLowerInvariant();
-        if (domain.Length == 0) { _actionStatus.Text = "Enter a domain to protect."; return; }
+        if (domain.Length == 0) { _actionStatus.Text = "ENTER A DOMAIN FIRST"; return; }
         _iaStore.SetOverride(IaPrimitive.Partition, domain, "{\"auto_discard\":false}");
         _discardDomainBox.Text = "";
-        _actionStatus.Text = $"Protected domain from auto-sleep: {domain}";
+        _actionStatus.Text = $"PROTECTED: {domain}";
         RefreshNow();
     }
 
@@ -571,25 +656,24 @@ internal sealed class ControlWindow : Window
     {
         if (_iaStore is null) return;
         var domain = (_discardList.SelectedItem is DiscardDomainItem sel ? sel.Domain : (_discardDomainBox.Text ?? "")).Trim().ToLowerInvariant();
-        if (domain.Length == 0) { _actionStatus.Text = "Select or enter a domain."; return; }
+        if (domain.Length == 0) { _actionStatus.Text = "SELECT OR ENTER A DOMAIN"; return; }
         _iaStore.DeleteOverride(IaPrimitive.Partition, domain);
         _discardDomainBox.Text = "";
-        _actionStatus.Text = $"Removed sleep veto (tombstone): {domain}";
+        _actionStatus.Text = $"SLEEP ALLOWED: {domain}";
         RefreshNow();
     }
 
     private void OnAddRuleClick(object? sender, RoutedEventArgs e)
     {
         if (_iaStore is null) return;
-        var prim = _iaPrimitiveBox.SelectedItem as string ?? IaPrimitive.Partition;
         var target = (_iaTargetBox.Text ?? "").Trim();
         var value = (_iaValueBox.Text ?? "").Trim();
-        if (target.Length == 0) { _actionStatus.Text = "Enter a rule target key."; return; }
+        if (target.Length == 0) { _actionStatus.Text = "ENTER A TARGET KEY"; return; }
         if (value.Length == 0) value = "{}";
-        _iaStore.SetOverride(prim, target, value);
+        _iaStore.SetOverride(_selectedPrimitive, target, value);
         _iaTargetBox.Text = "";
         _iaValueBox.Text = "";
-        _actionStatus.Text = $"Saved IA rule: [{prim}] {target}";
+        _actionStatus.Text = $"SAVED [{_selectedPrimitive.ToUpperInvariant()}] {target}";
         RefreshNow();
     }
 
@@ -597,11 +681,11 @@ internal sealed class ControlWindow : Window
     {
         if (_iaStore is null || _iaList.SelectedItem is not IaRuleItem item)
         {
-            _actionStatus.Text = "Select an IA rule first.";
+            _actionStatus.Text = "SELECT A RULE FIRST";
             return;
         }
         _iaStore.DeleteOverride(item.Primitive, item.TargetKey);
-        _actionStatus.Text = $"Deleted IA rule (tombstone): [{item.Primitive}] {item.TargetKey}";
+        _actionStatus.Text = $"DELETED [{item.Primitive.ToUpperInvariant()}] {item.TargetKey}";
         RefreshNow();
     }
 
@@ -611,14 +695,15 @@ internal sealed class ControlWindow : Window
     {
         if (_closed) return;
         var paused = _ring?.IsPaused ?? false;
-        _pauseBtn.Content = paused ? "Resume Tracking" : "Pause All";
-        _statusText.Text = paused ? "PAUSED • 0 writes" : "Active • Local encrypted SQLite3MC • Zero cloud";
+        _pauseBtn.Content = Look.Text(paused ? "RESUME" : "PAUSE", 10, Look.Ink);
+        _dotText.Text = paused ? "  ○" : "  ●";
+        _dotText.Foreground = paused ? Look.Dim : Look.Red;
 
-        var wsMb = Process.GetCurrentProcess().PrivateMemorySize64 / (1024.0 * 1024.0);
         var dbMb = (_db?.DbSizeBytes() ?? 0) / (1024.0 * 1024.0);
-        var pending = _ring?.PendingCount ?? 0;
-        var tx = _ring?.FlushTxCount ?? 0;
-        _metricsText.Text = $"Private Mem: {wsMb:F1} MB  |  DB: {dbMb:F2} / 50.0 MB  |  Pending: {pending}  |  Flushes: {tx}";
+        var wsMb = Process.GetCurrentProcess().PrivateMemorySize64 / (1024.0 * 1024.0);
+        _metaText.Text = paused
+            ? $"PAUSED  ·  0 WRITES  ·  DB {dbMb:F2} MB"
+            : $"ACTIVE  ·  DB {dbMb:F2} / 50 MB  ·  MEM {wsMb:F0} MB  ·  LOCAL";
 
         if (_db is null) return;
         try
@@ -657,25 +742,14 @@ internal sealed class ControlWindow : Window
         _closed = true;
         _refreshTimer.Stop();
         _refreshTimer.Tick -= OnRefreshTick;
-        _pauseBtn.Click -= OnPauseClick;
-        _wipeBtn.Click -= OnWipeClick;
-        _searchBtn.Click -= OnSearchClick;
-        _clearSearchBtn.Click -= OnClearSearchClick;
-        _delFeedBtn.Click -= OnDeleteSelectedClick;
-        _compactBtn.Click -= OnCompactClick;
-        _exportHandoffBtn.Click -= OnExportHandoffClick;
-        _registerBridgeBtn.Click -= OnRegisterBridgeClick;
-        _protectDomainBtn.Click -= OnProtectDomainClick;
-        _allowDomainBtn.Click -= OnAllowDomainClick;
-        _addRuleBtn.Click -= OnAddRuleClick;
-        _delRuleBtn.Click -= OnDeleteRuleClick;
+        _header.MouseLeftButtonDown -= OnHeaderDrag;
+        _tabs.SelectionChanged -= OnTabSelectionChanged;
         _feedList.ItemsSource = null;
         _discardList.ItemsSource = null;
         _iaList.ItemsSource = null;
         _feedItems.Clear();
         _discardItems.Clear();
         _iaItems.Clear();
-        _iaPrimitiveBox.Items.Clear();
         _tabs.Items.Clear();
         Content = null;
         DataContext = null;
@@ -683,50 +757,146 @@ internal sealed class ControlWindow : Window
         base.OnClosed(e);
     }
 
-    private static DataTemplate BuildFeedTemplate(Brush fg, Brush muted)
+    private static ControlTemplate BuildHeadlessTabControlTemplate()
+    {
+        var presenter = new FrameworkElementFactory(typeof(ContentPresenter));
+        presenter.SetValue(ContentPresenter.ContentSourceProperty, "SelectedContent");
+        return new ControlTemplate(typeof(TabControl)) { VisualTree = presenter };
+    }
+
+    private static Button BuildSegPill(string label, Action onClick)
+    {
+        var border = new FrameworkElementFactory(typeof(Border));
+        border.SetValue(Border.CornerRadiusProperty, new CornerRadius(10));
+        border.SetValue(Border.BackgroundProperty, new TemplateBindingExtension(BackgroundProperty));
+        border.SetValue(Border.PaddingProperty, new Thickness(10, 6, 10, 6));
+        var inner = new FrameworkElementFactory(typeof(ContentPresenter));
+        inner.SetValue(HorizontalAlignmentProperty, HorizontalAlignment.Center);
+        inner.SetValue(VerticalAlignmentProperty, VerticalAlignment.Center);
+        border.AppendChild(inner);
+
+        var btn = new Button
+        {
+            Content = Look.Text(label, 9.5, Look.Dim),
+            Template = new ControlTemplate(typeof(Button)) { VisualTree = border },
+            Background = Brushes.Transparent,
+            BorderThickness = new Thickness(0),
+            Cursor = Cursors.Hand,
+            Focusable = false
+        };
+        btn.Click += (_, _) => onClick();
+        return btn;
+    }
+
+    private static Style BuildItemStyle()
+    {
+        var style = new Style(typeof(ListBoxItem));
+        var bd = new FrameworkElementFactory(typeof(Border));
+        bd.Name = "ItemBd";
+        bd.SetValue(Border.BackgroundProperty, Brushes.Transparent);
+        bd.SetValue(Border.CornerRadiusProperty, new CornerRadius(10));
+        bd.SetValue(Border.PaddingProperty, new Thickness(10, 8, 10, 8));
+        bd.SetValue(Border.MarginProperty, new Thickness(2, 1, 2, 1));
+        bd.AppendChild(new FrameworkElementFactory(typeof(ContentPresenter)));
+
+        var template = new ControlTemplate(typeof(ListBoxItem)) { VisualTree = bd };
+        var hover = new Trigger { Property = UIElement.IsMouseOverProperty, Value = true };
+        hover.Setters.Add(new Setter(Border.BackgroundProperty, Look.Hover, "ItemBd"));
+        var selected = new Trigger { Property = ListBoxItem.IsSelectedProperty, Value = true };
+        selected.Setters.Add(new Setter(Border.BackgroundProperty, Look.Hover, "ItemBd"));
+        template.Triggers.Add(hover);
+        template.Triggers.Add(selected);
+
+        style.Setters.Add(new Setter(TemplateProperty, template));
+        style.Setters.Add(new Setter(FocusVisualStyleProperty, null));
+        return style;
+    }
+
+    private static TextBox BuildMonoInput(string tooltip) => new()
+    {
+        FontFamily = Look.Mono,
+        FontSize = 11.5,
+        Foreground = Look.Ink,
+        CaretBrush = Look.Ink,
+        Background = Brushes.Transparent,
+        BorderThickness = new Thickness(0),
+        Padding = new Thickness(0),
+        VerticalContentAlignment = VerticalAlignment.Center,
+        ToolTip = tooltip
+    };
+
+    private static Border WrapInput(TextBox box) => new()
+    {
+        Background = Look.Hover,
+        CornerRadius = new CornerRadius(12),
+        Padding = new Thickness(12, 7, 12, 7),
+        Child = box
+    };
+
+    private static DataTemplate BuildFeedTemplate()
     {
         var template = new DataTemplate(typeof(DeskShelf.Context.FeedEntry));
         var stack = new FrameworkElementFactory(typeof(StackPanel));
-        stack.SetValue(FrameworkElement.MarginProperty, new Thickness(6, 4, 6, 4));
         var title = new FrameworkElementFactory(typeof(TextBlock));
         title.SetBinding(TextBlock.TextProperty, new System.Windows.Data.Binding(nameof(DeskShelf.Context.FeedEntry.Title)));
-        title.SetValue(TextBlock.ForegroundProperty, fg);
-        title.SetValue(TextBlock.FontWeightProperty, FontWeights.Medium);
+        title.SetValue(TextBlock.FontFamilyProperty, Look.Mono);
+        title.SetValue(TextBlock.FontSizeProperty, 11.5);
+        title.SetValue(TextBlock.ForegroundProperty, Look.Ink);
+        title.SetValue(TextBlock.TextTrimmingProperty, TextTrimming.CharacterEllipsis);
         var sub = new FrameworkElementFactory(typeof(TextBlock));
         sub.SetBinding(TextBlock.TextProperty, new System.Windows.Data.Binding(nameof(DeskShelf.Context.FeedEntry.CanonicalKey)));
-        sub.SetValue(TextBlock.ForegroundProperty, muted);
-        sub.SetValue(TextBlock.FontSizeProperty, 11.0);
+        sub.SetValue(TextBlock.FontFamilyProperty, Look.Mono);
+        sub.SetValue(TextBlock.FontSizeProperty, 9.5);
+        sub.SetValue(TextBlock.ForegroundProperty, Look.Dim);
+        sub.SetValue(TextBlock.TextTrimmingProperty, TextTrimming.CharacterEllipsis);
+        sub.SetValue(FrameworkElement.MarginProperty, new Thickness(0, 2, 0, 0));
         stack.AppendChild(title);
         stack.AppendChild(sub);
         template.VisualTree = stack;
         return template;
     }
 
-    private static TextBox MakeTextBox(Brush bg, Brush fg, string tooltip) => new()
+    private static DataTemplate BuildDiscardTemplate()
     {
-        Background = bg,
-        Foreground = fg,
-        CaretBrush = fg,
-        Padding = new Thickness(8, 5, 8, 5),
-        BorderThickness = new Thickness(1),
-        BorderBrush = BorderBrushDef,
-        ToolTip = tooltip,
-        VerticalContentAlignment = VerticalAlignment.Center
-    };
+        var template = new DataTemplate(typeof(DiscardDomainItem));
+        var dock = new FrameworkElementFactory(typeof(DockPanel));
+        var tag = new FrameworkElementFactory(typeof(TextBlock));
+        tag.SetBinding(TextBlock.TextProperty, new System.Windows.Data.Binding(nameof(DiscardDomainItem.StatusTag)));
+        tag.SetValue(TextBlock.FontFamilyProperty, Look.Mono);
+        tag.SetValue(TextBlock.FontSizeProperty, 9.0);
+        tag.SetValue(TextBlock.ForegroundProperty, Look.Red);
+        tag.SetValue(DockPanel.DockProperty, Dock.Right);
+        tag.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Center);
+        var dom = new FrameworkElementFactory(typeof(TextBlock));
+        dom.SetBinding(TextBlock.TextProperty, new System.Windows.Data.Binding(nameof(DiscardDomainItem.DomainUpper)));
+        dom.SetValue(TextBlock.FontFamilyProperty, Look.Mono);
+        dom.SetValue(TextBlock.FontSizeProperty, 11.5);
+        dom.SetValue(TextBlock.ForegroundProperty, Look.Ink);
+        dock.AppendChild(tag);
+        dock.AppendChild(dom);
+        template.VisualTree = dock;
+        return template;
+    }
 
-    private static Button MakeButton(string text, Brush bg, Brush fg) => new()
+    private static DataTemplate BuildIaTemplate()
     {
-        Content = text,
-        Background = bg,
-        Foreground = fg,
-        Padding = new Thickness(12, 6, 12, 6),
-        BorderThickness = new Thickness(0),
-        Cursor = System.Windows.Input.Cursors.Hand
-    };
-
-    private static T Freeze<T>(T obj) where T : Freezable
-    {
-        if (obj.CanFreeze) obj.Freeze();
-        return obj;
+        var template = new DataTemplate(typeof(IaRuleItem));
+        var stack = new FrameworkElementFactory(typeof(StackPanel));
+        var disp = new FrameworkElementFactory(typeof(TextBlock));
+        disp.SetBinding(TextBlock.TextProperty, new System.Windows.Data.Binding(nameof(IaRuleItem.Display)));
+        disp.SetValue(TextBlock.FontFamilyProperty, Look.Mono);
+        disp.SetValue(TextBlock.FontSizeProperty, 11.0);
+        disp.SetValue(TextBlock.ForegroundProperty, Look.Ink);
+        disp.SetValue(TextBlock.TextTrimmingProperty, TextTrimming.CharacterEllipsis);
+        var meta = new FrameworkElementFactory(typeof(TextBlock));
+        meta.SetBinding(TextBlock.TextProperty, new System.Windows.Data.Binding(nameof(IaRuleItem.Meta)));
+        meta.SetValue(TextBlock.FontFamilyProperty, Look.Mono);
+        meta.SetValue(TextBlock.FontSizeProperty, 9.0);
+        meta.SetValue(TextBlock.ForegroundProperty, Look.Dim);
+        meta.SetValue(FrameworkElement.MarginProperty, new Thickness(0, 2, 0, 0));
+        stack.AppendChild(disp);
+        stack.AppendChild(meta);
+        template.VisualTree = stack;
+        return template;
     }
 }
