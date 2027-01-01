@@ -1,3 +1,5 @@
+import { isSafeHttpUrl } from './theme.js';
+
 export const IA_STORAGE_KEY = 'ds_ia_overrides_v1';
 export const ALLOWED_PRIMITIVES = new Set(['partition', 'hierarchy', 'order', 'vocabulary']);
 
@@ -19,16 +21,18 @@ export function mergeIaRule(localMap, incoming) {
   }
   const id = ruleKey(incoming.primitive, incoming.target_key);
   const existing = next[id];
-  const inRev = Number(incoming.rev || 0);
-  const exRev = existing ? Number(existing.rev || 0) : -1;
+  const inRev = Number(incoming.rev);
+  if (!Number.isSafeInteger(inRev) || inRev < 0) return next;
+  const exRev = existing && Number.isSafeInteger(Number(existing.rev)) ? Number(existing.rev) : -1;
+  const rawUpdated = Number(incoming.updated_at);
   if (inRev >= exRev) {
     next[id] = {
       primitive: incoming.primitive,
       target_key: incoming.target_key,
-      value: incoming.value ?? null,
+      value: incoming.value === undefined ? null : incoming.value,
       rev: inRev,
       deleted: Boolean(incoming.deleted),
-      updated_at: Number(incoming.updated_at || Date.now())
+      updated_at: Number.isFinite(rawUpdated) ? rawUpdated : Date.now()
     };
   }
   return next;
@@ -49,7 +53,21 @@ export function activeIaRules(ruleMap) {
  * Returns a fresh copy of layout unchanged alongside the proposal strip list.
  */
 export function filterProposalsAgainstLayout(layout, proposals) {
-  const frozenLayout = structuredClone(layout || { tiles: [], pageCount: 1 });
-  const list = Array.isArray(proposals) ? proposals.slice(0, 3) : [];
-  return { layout: frozenLayout, proposals: list };
+  let frozenLayout;
+  try {
+    frozenLayout = structuredClone(layout || { tiles: [], pageCount: 1 });
+  } catch {
+    frozenLayout = { tiles: [], pageCount: 1 };
+  }
+  const safe = [];
+  if (Array.isArray(proposals)) {
+    for (const p of proposals) {
+      if (!p || typeof p !== 'object') continue;
+      const rawUrl = String(p.url ?? '');
+      if (!isSafeHttpUrl(rawUrl)) continue;
+      safe.push({ label: String(p.label ?? 'Suggestion').slice(0, 64), url: new URL(rawUrl).href });
+      if (safe.length >= 3) break;
+    }
+  }
+  return { layout: frozenLayout, proposals: safe };
 }

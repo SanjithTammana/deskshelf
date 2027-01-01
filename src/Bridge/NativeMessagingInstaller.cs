@@ -36,10 +36,22 @@ internal static class NativeMessagingInstaller
         return sb.ToString();
     }
 
+    public const string DedicatedHostExeName = "DeskSpaceHost.exe";
+
+    /// <summary>Returns sibling DeskSpaceHost.exe when published beside DeskShelf.exe, else DeskShelf.exe.</summary>
+    public static string ResolvePreferredHostExe(string appDirectory)
+    {
+        var fullDir = Path.GetFullPath(appDirectory);
+        var hostPath = Path.Combine(fullDir, DedicatedHostExeName);
+        if (File.Exists(hostPath)) return hostPath;
+        return Path.Combine(fullDir, "DeskShelf.exe");
+    }
+
     public static string WriteHostManifest(string directory, string exePath, IEnumerable<string> allowedExtensionIds)
     {
         Directory.CreateDirectory(directory);
         var origins = allowedExtensionIds
+            .Where(id => id is not null)
             .Select(id => id.Trim())
             .Where(id => id.Length == 32 && id.All(c => c is >= 'a' and <= 'p'))
             .Distinct(StringComparer.Ordinal)
@@ -59,7 +71,7 @@ internal static class NativeMessagingInstaller
         };
         var manifestPath = Path.Combine(directory, BridgeProtocol.HostName + ".json");
         var json = JsonSerializer.Serialize(manifest, new JsonSerializerOptions { WriteIndented = true });
-        File.WriteAllText(manifestPath, json, Encoding.UTF8);
+        File.WriteAllText(manifestPath, json, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
         return manifestPath;
     }
 

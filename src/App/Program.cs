@@ -142,20 +142,35 @@ internal static class Program
             _ringBuffer.OnWiped += () => winCollector.Reset();
             _ringBuffer.Start();
             winCollector.Start();
-            var allowedClients = Environment.ProcessPath is { Length: > 0 } selfPath
-                ? new[] { selfPath } : Array.Empty<string>();
+            var allowedClients = new List<string>();
+            if (Environment.ProcessPath is { Length: > 0 } selfPath)
+            {
+                allowedClients.Add(selfPath);
+                var appDir = Path.GetDirectoryName(Path.GetFullPath(selfPath));
+                if (!string.IsNullOrEmpty(appDir))
+                {
+                    var hostExe = Path.Combine(appDir, Bridge.NativeMessagingInstaller.DedicatedHostExeName);
+                    if (File.Exists(hostExe)) allowedClients.Add(hostExe);
+                }
+            }
             bridgeServer = new Bridge.PipeServer(null, allowedClients, async (reqBytes, _) =>
             {
                 try
                 {
                     var msg = System.Text.Json.JsonSerializer.Deserialize<Bridge.BridgeMessage>(reqBytes, Bridge.BridgeProtocol.JsonOptions);
                     if (msg?.Type == "hello")
+                    {
+                        if (msg.ProtocolVersion.HasValue && msg.ProtocolVersion.Value != Bridge.BridgeProtocol.ProtocolVersion)
+                            return System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(
+                                new Bridge.BridgeMessage("error", msg.RequestId, Bridge.BridgeProtocol.ProtocolVersion, Ok: false, Error: "protocol_mismatch"),
+                                Bridge.BridgeProtocol.JsonOptions);
                         return System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(
                             new Bridge.BridgeMessage("ack", msg.RequestId, Bridge.BridgeProtocol.ProtocolVersion, Ok: true, Paused: _ringBuffer?.IsPaused ?? false, DeskspaceVersion: Installer.Version),
                             Bridge.BridgeProtocol.JsonOptions);
+                    }
                     if (msg?.Type == "theme_get")
                     {
-                        var themeJson = window.Dispatcher.Invoke(() => window.Board.Theme.ExportThemeJson());
+                        var themeJson = await window.Dispatcher.InvokeAsync(() => window.Board.Theme.ExportThemeJson()).Task.WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false);
                         using var doc = System.Text.Json.JsonDocument.Parse(themeJson);
                         return System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(
                             new Bridge.BridgeMessage("theme_sync", msg.RequestId, Ok: true, Payload: doc.RootElement.Clone()),

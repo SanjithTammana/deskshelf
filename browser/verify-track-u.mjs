@@ -55,9 +55,17 @@ assert.equal(isSafeHttpUrl('file:///C:/Windows/win.ini'), false);
 
 // 4. T-PU1-01/03: Spatial invariance & IA tombstone merge
 const layout = { pageCount: 2, tiles: [{ id: 't1', page: 0, title: 'GitHub', url: 'https://github.com' }] };
-const { layout: after, proposals } = filterProposalsAgainstLayout(layout, [{ label: 'A' }, { label: 'B' }, { label: 'C' }, { label: 'D' }]);
+const { layout: after, proposals } = filterProposalsAgainstLayout(layout, [
+  { label: 'NoUrl' },
+  { label: 'Evil', url: 'javascript:alert(1)' },
+  { label: 'A', url: 'https://a.example' },
+  { label: 'B', url: 'https://b.example' },
+  { label: 'C', url: 'https://c.example' },
+  { label: 'D', url: 'https://d.example' }
+]);
 assert.deepEqual(after, layout);
 assert.equal(proposals.length, 3);
+assert.equal(proposals[0].label, 'A');
 
 let rules = mergeIaRule({}, { primitive: 'partition', target_key: 'a.com', value: 'dev', rev: 1, deleted: false });
 rules = mergeIaRule(rules, { primitive: 'partition', target_key: 'a.com', value: null, rev: 2, deleted: true });
