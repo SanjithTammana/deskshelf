@@ -203,7 +203,7 @@ internal static class FocusTests
         root.Measure(size);
         root.Arrange(new Rect(size));
         var inside = new Rect(root.RenderSize);
-        var controls = All<Control>(root).Where(c => (c is Button or TextBox) && c.RenderSize.Height > 0);
+        var controls = All<System.Windows.Controls.Control>(root).Where(c => (c is Button or TextBox) && c.RenderSize.Height > 0);
         check(controls.Any() && controls.All(c => c.RenderSize.Width > 0 && c.RenderSize.Height > 0 &&
             inside.Contains(c.TransformToAncestor(root).TransformBounds(new Rect(c.RenderSize)))),
             $"focus {tile.Kind} controls fit at {tile.W}x{tile.H}");
