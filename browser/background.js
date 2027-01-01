@@ -6,6 +6,7 @@ const THEME_KEY = 'ds_theme_v1';
 const FOCUS_KEY = 'ds_focus_state_v1';
 const DB_INSTANCE_KEY = 'ds_db_instance_id_v1';
 const PROPOSALS_KEY = 'ds_recent_proposals_v1';
+const PAUSED_KEY = 'ds_bridge_paused_v1';
 const DNR_RULE_BASE = 1000;
 const HOSTNAME_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/;
 
@@ -67,23 +68,39 @@ async function checkDbInstanceReset(remoteInstanceId) {
   const res = await chrome.storage.local.get([DB_INSTANCE_KEY]);
   const prev = res[DB_INSTANCE_KEY];
   if (prev && prev !== remoteInstanceId) {
-    // Desktop DB was wiped — clear local IA rules & proposals so stale revs cannot resurrect (RT1-#1).
-    await chrome.storage.local.remove([IA_STORAGE_KEY, PROPOSALS_KEY]);
+    // Desktop DB was wiped — clear IA rules, proposals & Focus cache so stale revs cannot resurrect (RT1-#1, Dogfood-#5).
+    await chrome.storage.local.remove([IA_STORAGE_KEY, PROPOSALS_KEY, FOCUS_KEY]);
+    await enqueueDnrSync(null);
   }
   if (prev !== remoteInstanceId) {
     await chrome.storage.local.set({ [DB_INSTANCE_KEY]: remoteInstanceId });
   }
 }
 
-async function performFullSync() {
-  const helloResp = await sendBridgeMessage({ type: 'hello', protocol_version: 1, request_id: 'h_' + Date.now() });
-  if (helloResp.ok && helloResp.data?.payload?.db_instance_id) {
-    await checkDbInstanceReset(helloResp.data.payload.db_instance_id);
-  }
-  const resp = await sendBridgeMessage({ type: 'theme_get', request_id: String(Date.now()) });
+async function performFullSync({ bypassCooldown = false } = {}) {
+  // Single bundled RPC (1 DeskSpaceHost.exe spawn instead of 2).
+  const resp = await sendBridgeMessage(
+    { type: 'sync_snapshot', protocol_version: 1, request_id: 'ss_' + Date.now() },
+    { bypassCooldown }
+  );
   if (resp.ok && resp.data?.payload) {
-    const cleanTheme = parseThemeExport(resp.data.payload);
-    await chrome.storage.local.set({ [THEME_KEY]: cleanTheme });
+    const p = resp.data.payload;
+    await chrome.storage.local.set({ [PAUSED_KEY]: Boolean(p.paused) });
+    if (p.db_instance_id) await checkDbInstanceReset(p.db_instance_id);
+    if (p.theme) {
+      const cleanTheme = parseThemeExport(p.theme);
+      await chrome.storage.local.set({ [THEME_KEY]: cleanTheme });
+    }
+    if (p.focus && Array.isArray(p.focus.rules) && p.focus.rules.length > 0) {
+      const cur = (await chrome.storage.local.get([FOCUS_KEY]))[FOCUS_KEY];
+      if (!cur || !Array.isArray(cur.blocklist) || cur.blocklist.length === 0) {
+        const cleanList = Array.from(new Set(p.focus.rules.map((r) => sanitizeDomain(r.domain)).filter(Boolean))).slice(0, 50);
+        if (cleanList.length > 0) {
+          const nextFocus = { active: true, rebound_at: (Number(p.focus.rebound_at) || 0) * 1000, blocklist: cleanList };
+          await chrome.storage.local.set({ [FOCUS_KEY]: nextFocus });
+        }
+      }
+    }
   }
   return resp;
 }
@@ -167,6 +184,8 @@ if (chrome.tabs?.onActivated) {
     clearTimeout(tabEventTimer);
     tabEventTimer = setTimeout(async () => {
       try {
+        const pausedState = await chrome.storage.local.get([PAUSED_KEY]);
+        if (pausedState[PAUSED_KEY] === true) return;
         const tab = await chrome.tabs.get(tabId);
         if (!tab?.url || !isSafeHttpUrl(tab.url)) return;
         const domain = sanitizeDomain(tab.url) || '';
@@ -184,7 +203,97 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   if (!msg || typeof msg !== 'object') return false;
 
   if (msg.type === 'DS_BRIDGE_SYNC') {
-    performFullSync().then((resp) => sendResponse(resp)).catch((e) => sendResponse({ ok: false, error: String(e?.message || e) }));
+    performFullSync({ bypassCooldown: msg.manual === true })
+      .then((resp) => sendResponse(resp))
+      .catch((e) => sendResponse({ ok: false, error: String(e?.message || e) }));
+    return true;
+  }
+
+  if (msg.type === 'DS_PROPOSALS_GET') {
+    (async () => {
+      const resp = await sendBridgeMessage({
+        type: 'proposals_get',
+        request_id: 'pg_' + Date.now(),
+        payload: { query: String(msg.query || '').slice(0, 128) }
+      });
+      if (resp.ok && Array.isArray(resp.data?.payload)) {
+        await chrome.storage.local.set({ [PROPOSALS_KEY]: resp.data.payload });
+      }
+      sendResponse(resp);
+    })();
+    return true;
+  }
+
+  if (msg.type === 'DS_EVICT_RANK') {
+    (async () => {
+      const resp = await sendBridgeMessage({
+        type: 'evict_rank',
+        request_id: 'er_' + Date.now(),
+        payload: { tabs: Array.isArray(msg.tabs) ? msg.tabs : [] }
+      });
+      sendResponse(resp);
+    })();
+    return true;
+  }
+
+  if (msg.type === 'DS_FOCUS_EVAL') {
+    (async () => {
+      const resp = await sendBridgeMessage({
+        type: 'focus_eval',
+        request_id: 'fe_' + Date.now(),
+        payload: { url: String(msg.url || ''), prior_visits: Math.max(0, Number(msg.prior_visits) || 0) }
+      });
+      sendResponse(resp);
+    })();
+    return true;
+  }
+
+  if (msg.type === 'DS_TAB_EVENT') {
+    (async () => {
+      const p = msg.payload && typeof msg.payload === 'object' ? msg.payload : {};
+      const resp = await sendBridgeMessage({
+        type: 'tab_event',
+        request_id: 'te_' + Date.now(),
+        payload: p
+      });
+      sendResponse(resp);
+    })();
+    return true;
+  }
+
+  if (msg.type === 'DS_IA_SET') {
+    (async () => {
+      const resp = await sendBridgeMessage({
+        type: 'ia_set',
+        request_id: 'ias_' + Date.now(),
+        payload: msg.payload || {}
+      });
+      sendResponse(resp);
+    })();
+    return true;
+  }
+
+  if (msg.type === 'DS_IA_DELETE') {
+    (async () => {
+      const resp = await sendBridgeMessage({
+        type: 'ia_delete',
+        request_id: 'iad_' + Date.now(),
+        payload: msg.payload || {}
+      });
+      sendResponse(resp);
+    })();
+    return true;
+  }
+
+  if (msg.type === 'DS_WIPE_DESKTOP') {
+    (async () => {
+      const resp = await sendBridgeMessage({ type: 'wipe', request_id: 'wp_' + Date.now() });
+      if (resp.ok) {
+        await chrome.storage.local.remove([IA_STORAGE_KEY, PROPOSALS_KEY, FOCUS_KEY]);
+        await enqueueDnrSync(null);
+      }
+      sendResponse(resp);
+    })();
     return true;
   }
 
@@ -244,15 +353,22 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     const query = String(msg.query || '').slice(0, 128);
     const url = String(msg.url || '');
     const accepted = msg.accepted === true;
-    if (isSafeHttpUrl(url)) {
-      sendBridgeMessage({
-        type: 'proposal_feedback',
-        request_id: 'pfb_' + Date.now(),
-        payload: { query, url, accepted }
-      }).catch(() => {});
-    }
-    sendResponse({ ok: true });
-    return false;
+    (async () => {
+      if (isSafeHttpUrl(url)) {
+        const res = await chrome.storage.local.get([PROPOSALS_KEY]);
+        if (Array.isArray(res[PROPOSALS_KEY])) {
+          const next = res[PROPOSALS_KEY].filter((p) => p && p.url !== url);
+          await chrome.storage.local.set({ [PROPOSALS_KEY]: next });
+        }
+        sendBridgeMessage({
+          type: 'proposal_feedback',
+          request_id: 'pfb_' + Date.now(),
+          payload: { query, url, accepted }
+        }).catch(() => {});
+      }
+      sendResponse({ ok: true });
+    })();
+    return true;
   }
 
   if (msg.type === 'DS_WIPE_LOCAL') {

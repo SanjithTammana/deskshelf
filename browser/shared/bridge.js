@@ -16,7 +16,7 @@ const DEDUP_READ_TYPES = new Set(['hello', 'theme_get', 'board_get', 'ia_list', 
  * No timer-driven retries and no persistent idle port so the MV3 service worker sleeps cleanly (F-U02).
  * Single-flight dedup applies strictly to idempotent parameterless reads (Pass2-#11).
  */
-export async function sendBridgeMessage(message) {
+export async function sendBridgeMessage(message, options = {}) {
   if (!message || typeof message !== 'object') {
     return { ok: false, error: 'invalid_message' };
   }
@@ -25,18 +25,19 @@ export async function sendBridgeMessage(message) {
     return { ok: false, error: 'frame_too_large' };
   }
 
+  const bypassCooldown = options && options.bypassCooldown === true;
   const msgType = String(message.type || '');
-  if (!DEDUP_READ_TYPES.has(msgType)) {
-    return sendBridgeMessageInner(message);
+  if (bypassCooldown || !DEDUP_READ_TYPES.has(msgType)) {
+    return sendBridgeMessageInner(message, bypassCooldown);
   }
   if (IN_FLIGHT_MAP.has(msgType)) return IN_FLIGHT_MAP.get(msgType);
 
-  const p = sendBridgeMessageInner(message).finally(() => IN_FLIGHT_MAP.delete(msgType));
+  const p = sendBridgeMessageInner(message, false).finally(() => IN_FLIGHT_MAP.delete(msgType));
   IN_FLIGHT_MAP.set(msgType, p);
   return p;
 }
 
-async function sendBridgeMessageInner(message) {
+async function sendBridgeMessageInner(message, bypassCooldown) {
 
   const runtime = globalThis.chrome && globalThis.chrome.runtime;
   if (!runtime || typeof runtime.connectNative !== 'function') {
@@ -44,7 +45,7 @@ async function sendBridgeMessageInner(message) {
   }
 
   const session = globalThis.chrome && globalThis.chrome.storage && globalThis.chrome.storage.session;
-  if (session) {
+  if (session && !bypassCooldown) {
     try {
       const state = await session.get([COOLDOWN_KEY]);
       const until = Number(state[COOLDOWN_KEY] || 0);
@@ -59,8 +60,11 @@ async function sendBridgeMessageInner(message) {
       if (settled) return;
       settled = true;
       try { if (port) port.disconnect(); } catch {}
-      if (markOffline && session) {
-        try { await session.set({ [COOLDOWN_KEY]: Date.now() + OFFLINE_COOLDOWN_MS }); } catch {}
+      if (session) {
+        try {
+          if (markOffline) await session.set({ [COOLDOWN_KEY]: Date.now() + OFFLINE_COOLDOWN_MS });
+          else if (result && result.ok) await session.remove([COOLDOWN_KEY]);
+        } catch {}
       }
       resolve(result);
     };
@@ -71,6 +75,10 @@ async function sendBridgeMessageInner(message) {
         const size = byteLengthUtf8(JSON.stringify(resp || {}));
         if (size > MAX_INBOUND_BYTES) {
           finish({ ok: false, error: 'inbound_too_large' });
+          return;
+        }
+        if (resp && resp.ok === false) {
+          finish({ ok: false, error: resp.error || 'bridge_error', data: resp }, resp.error === 'deskspace_offline');
           return;
         }
         finish({ ok: true, data: resp });

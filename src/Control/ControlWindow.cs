@@ -709,10 +709,28 @@ internal sealed class ControlWindow : Window
         }
     }
 
+    internal static string NormalizeDomainInput(string raw)
+    {
+        var s = (raw ?? "").Trim();
+        if (s.Length == 0) return "";
+        if (s.Contains("://", StringComparison.Ordinal) && Uri.TryCreate(s, UriKind.Absolute, out var uri))
+            s = uri.Host;
+        else
+        {
+            var slash = s.IndexOfAny(new[] { '/', '?', '#' });
+            if (slash >= 0) s = s[..slash];
+            var colon = s.IndexOf(':');
+            if (colon >= 0) s = s[..colon];
+        }
+        s = s.Trim().ToLowerInvariant().TrimStart('.');
+        if (s.StartsWith("www.", StringComparison.Ordinal)) s = s[4..];
+        return s;
+    }
+
     private void OnProtectDomainClick(object? sender, RoutedEventArgs e)
     {
         if (_iaStore is null) return;
-        var domain = (_discardDomainBox.Text ?? "").Trim().ToLowerInvariant();
+        var domain = NormalizeDomainInput(_discardDomainBox.Text ?? "");
         if (domain.Length == 0) { _actionStatus.Text = "ENTER A DOMAIN FIRST"; return; }
         _iaStore.SetOverride(IaPrimitive.Partition, domain, "{\"auto_discard\":false}");
         _discardDomainBox.Text = "";
@@ -723,7 +741,9 @@ internal sealed class ControlWindow : Window
     private void OnAllowDomainClick(object? sender, RoutedEventArgs e)
     {
         if (_iaStore is null) return;
-        var domain = (_discardList.SelectedItem is DiscardDomainItem sel ? sel.Domain : (_discardDomainBox.Text ?? "")).Trim().ToLowerInvariant();
+        var domain = _discardList.SelectedItem is DiscardDomainItem sel
+            ? sel.Domain
+            : NormalizeDomainInput(_discardDomainBox.Text ?? "");
         if (domain.Length == 0) { _actionStatus.Text = "SELECT OR ENTER A DOMAIN"; return; }
         _iaStore.DeleteOverride(IaPrimitive.Partition, domain);
         _discardDomainBox.Text = "";
@@ -738,6 +758,8 @@ internal sealed class ControlWindow : Window
         var value = (_iaValueBox.Text ?? "").Trim();
         if (target.Length == 0) { _actionStatus.Text = "ENTER A TARGET KEY"; return; }
         if (value.Length == 0) value = "{}";
+        try { using var _ = System.Text.Json.JsonDocument.Parse(value); }
+        catch { _actionStatus.Text = "INVALID JSON VALUE"; return; }
         _iaStore.SetOverride(_selectedPrimitive, target, value);
         _iaTargetBox.Text = "";
         _iaValueBox.Text = "";

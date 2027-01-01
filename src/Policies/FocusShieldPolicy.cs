@@ -20,8 +20,14 @@ internal sealed record FocusDecision(FocusAction Action, string? Rationale, long
 internal sealed class FocusShieldPolicy
 {
     private readonly object _gate = new();
+    private readonly TimeProvider _timeProvider;
     private readonly List<FocusRule> _rules = new();
     private long _reboundAtUnixSec;
+
+    public FocusShieldPolicy(TimeProvider? timeProvider = null)
+    {
+        _timeProvider = timeProvider ?? TimeProvider.System;
+    }
 
     public long ReboundAtUnixSec { get { lock (_gate) return _reboundAtUnixSec; } }
     public IReadOnlyList<FocusRule> Rules { get { lock (_gate) return _rules.ToList(); } }
@@ -51,17 +57,38 @@ internal sealed class FocusShieldPolicy
         }
     }
 
+    private static string ExtractNormalizedHost(string urlOrDomain)
+    {
+        var raw = urlOrDomain.Trim();
+        if (raw.Contains("://", StringComparison.Ordinal) && Uri.TryCreate(raw, UriKind.Absolute, out var uri))
+            return uri.Host.ToLowerInvariant().TrimStart('.').StartsWith("www.", StringComparison.Ordinal)
+                ? uri.Host.ToLowerInvariant()[4..]
+                : uri.Host.ToLowerInvariant();
+        var slash = raw.IndexOfAny(new[] { '/', '?', '#' });
+        if (slash >= 0) raw = raw[..slash];
+        var colon = raw.IndexOf(':');
+        if (colon >= 0) raw = raw[..colon];
+        raw = raw.Trim().ToLowerInvariant().TrimStart('.');
+        return raw.StartsWith("www.", StringComparison.Ordinal) ? raw[4..] : raw;
+    }
+
     public FocusDecision Evaluate(string urlOrDomain, long nowUnixSec, int priorVisitsThisSession)
     {
         if (string.IsNullOrWhiteSpace(urlOrDomain)) return new FocusDecision(FocusAction.Allow, null, null);
-        if (urlOrDomain.Contains("localhost", StringComparison.OrdinalIgnoreCase) ||
-            urlOrDomain.Contains("127.0.0.1", StringComparison.OrdinalIgnoreCase))
+        var host = ExtractNormalizedHost(urlOrDomain);
+        if (host.Length == 0 || host is "localhost" or "127.0.0.1" or "::1")
             return new FocusDecision(FocusAction.Allow, null, null);
 
         lock (_gate)
         {
             var matched = _rules.FirstOrDefault(r =>
-                r.DefaultEnabled && urlOrDomain.Contains(r.DomainOrPath, StringComparison.OrdinalIgnoreCase));
+            {
+                if (!r.DefaultEnabled) return false;
+                var ruleHost = ExtractNormalizedHost(r.DomainOrPath);
+                return ruleHost.Length > 0 &&
+                       (host.Equals(ruleHost, StringComparison.OrdinalIgnoreCase) ||
+                        host.EndsWith("." + ruleHost, StringComparison.OrdinalIgnoreCase));
+            });
             if (matched is null) return new FocusDecision(FocusAction.Allow, null, null);
 
             if (nowUnixSec < _reboundAtUnixSec)
@@ -98,7 +125,7 @@ internal sealed class FocusShieldPolicy
         try
         {
             var dto = System.Text.Json.JsonSerializer.Deserialize<FocusStateDto>(blob);
-            var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            var now = _timeProvider.GetUtcNow().ToUnixTimeSeconds();
             if (dto is null || dto.Version != StateVersion || dto.Rules is null || dto.Rules.Length > 50 || dto.ReboundAtUnixSec < 0 || dto.ReboundAtUnixSec > now + 7200)
                 return false;
             lock (_gate)

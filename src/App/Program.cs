@@ -319,17 +319,27 @@ internal static class Program
         return allowedClients;
     }
 
-    // Isolated 3-process E2E server mode (no desktop takeover, %TEMP% DB, FileMode.CreateNew readyFile, 60s watchdog).
+    internal sealed class ManualTimeProvider : TimeProvider
+    {
+        private long _utcUnixSec = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        public override DateTimeOffset GetUtcNow() => DateTimeOffset.FromUnixTimeSeconds(Interlocked.Read(ref _utcUnixSec));
+        public void Advance(long seconds) => Interlocked.Add(ref _utcUnixSec, seconds);
+    }
+
+    // Isolated 3-process E2E server mode (no desktop takeover, %TEMP% DB, FileMode.CreateNew readyFile, 180s watchdog).
     private static int RunDeskSpaceE2eServer(string readyFile)
     {
         var tmpDir = Path.Combine(Path.GetTempPath(), "ds-e2e-" + Guid.NewGuid().ToString("N"));
         try
         {
+            var clock = new ManualTimeProvider();
             var e2eTheme = new Theme { Name = "E2E Accent", Accent = "#00C896", Tile = "#0B0B0C", Ink = "#F4F4F4", Back1 = "#11332A", Back2 = "#050B09", Pattern = "Glow", Glass = 0.34 };
             using var runtime = new DeskSpaceRuntime(
                 tmpDir,
                 themeJsonProvider: () => e2eTheme.ExportThemeJson(),
-                boardTilesProvider: () => new[] { new { title = "E2E Doc", path = "https://developer.mozilla.org" } });
+                boardTilesProvider: () => new[] { new { title = "E2E Doc", path = "https://developer.mozilla.org" } },
+                timeProvider: clock,
+                enableE2eTestRpcs: true);
             runtime.Start(startWinEventCollector: false);
             using var pipe = new Bridge.PipeServer(null, BuildAllowedPipeClients(), runtime.HandleBridgeMessageAsync);
             pipe.Start();
@@ -341,7 +351,7 @@ internal static class Program
             using var stdin = Console.OpenStandardInput();
             var buf = new byte[16];
             var readTask = stdin.ReadAsync(buf, 0, buf.Length);
-            readTask.Wait(TimeSpan.FromSeconds(60));
+            readTask.Wait(TimeSpan.FromSeconds(180));
             return 0;
         }
         catch (Exception ex)

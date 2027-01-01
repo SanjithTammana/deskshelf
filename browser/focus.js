@@ -60,6 +60,15 @@ function renderBlocklist() {
     rm.type = 'button';
     rm.textContent = 'Remove';
     rm.addEventListener('click', () => {
+      // Deliberate 2-step confirmation friction so permanent rule removal takes intent (vs temporary Pause).
+      if (rm.dataset.confirm !== '1') {
+        rm.dataset.confirm = '1';
+        rm.textContent = 'Confirm?';
+        setTimeout(() => {
+          if (rm.isConnected) { rm.dataset.confirm = ''; rm.textContent = 'Remove'; }
+        }, 4000);
+        return;
+      }
       const next = blocklist.filter((d) => d !== domain);
       saveBlocklist(next, `Removed ${domain}`);
     });

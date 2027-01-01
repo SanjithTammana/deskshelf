@@ -18,6 +18,7 @@ internal sealed class InitiativeGate
     private int _labeledCount;
 
     public double AdaptiveAlpha { get { lock (_gate) return _adaptiveAlpha; } }
+    public double EffectiveConfidenceCutoff { get { lock (_gate) return Math.Clamp(_minConfidence + (_targetAlpha - _adaptiveAlpha) * 2.0, 0.40, 0.95); } }
     public int NagsUsedToday { get { lock (_gate) return _nagsToday; } }
     public int LabeledCount { get { lock (_gate) return _labeledCount; } }
 
@@ -38,7 +39,8 @@ internal sealed class InitiativeGate
                 _currentDay = dayIndex;
                 _nagsToday = 0;
             }
-            if (double.IsNaN(confidence) || confidence < _minConfidence) return false;
+            var effectiveCutoff = Math.Clamp(_minConfidence + (_targetAlpha - _adaptiveAlpha) * 2.0, 0.40, 0.95);
+            if (double.IsNaN(confidence) || confidence < effectiveCutoff) return false;
             if (_nagsToday >= _dailyNagBudget) return false;
             _nagsToday++;
             return true;

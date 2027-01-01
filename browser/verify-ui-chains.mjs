@@ -315,13 +315,13 @@ try {
   const syncStatus = await evalJs(`document.getElementById('status').textContent`);
   assert.match(syncStatus, /offline/i);
 
-  // Verify javascript: proposal was filtered out (only 1 safe button rendered)
-  const propCount = await evalJs(`document.querySelectorAll('#proposal-strip button').length`);
+  // Verify javascript: proposal was filtered out (only 1 safe proposal chip rendered, with Accept + Dismiss buttons)
+  const propCount = await evalJs(`document.querySelectorAll('#proposal-strip .proposal-chip').length`);
   assert.equal(propCount, 1, 'Hostile javascript: proposal was not filtered out!');
 
   // Accept safe proposal -> tile count increments & Undo appears -> click Undo restores byte-identical layout
   const beforeLayout = await evalJs(`JSON.stringify(window.__dsStore.ds_layout_v1)`);
-  await clickCenter('#proposal-strip button');
+  await clickCenter('#proposal-strip .proposal-chip button');
   assert.equal(await evalJs(`document.querySelectorAll('#pages .tile').length`), 4);
   assert.equal(await evalJs(`document.getElementById('btn-undo').hidden`), false);
   await clickCenter('#btn-undo');

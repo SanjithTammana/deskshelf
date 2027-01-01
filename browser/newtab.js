@@ -162,21 +162,41 @@ function renderProposals(rawProposals) {
   strip.replaceChildren();
   const { proposals } = filterProposalsAgainstLayout(layout, rawProposals);
   for (const prop of proposals) {
+    const group = document.createElement('span');
+    group.className = 'proposal-chip';
+    group.style.display = 'inline-flex';
+    group.style.gap = '2px';
+
     const btn = document.createElement('button');
     btn.className = 'ds-btn';
     btn.type = 'button';
-    btn.textContent = '+ ' + String(prop.label || 'Suggestion').slice(0, 32);
+    btn.textContent = '+ ' + String(prop.label || 'Suggestion').slice(0, 28);
     btn.addEventListener('click', async () => {
       if (isSafeHttpUrl(prop.url)) {
         undoStack.push(structuredClone(layout));
         layout.tiles.push({ id: 't_' + Date.now(), page: currentPage, title: String(prop.label || 'Link').slice(0, 24), url: prop.url });
         await chrome.storage.local.set({ [LAYOUT_KEY]: layout });
         chrome.runtime.sendMessage({ type: 'DS_PROPOSAL_FEEDBACK', query: prop.label || '', url: prop.url, accepted: true }, () => { void chrome.runtime?.lastError; });
+        group.remove();
         renderLayout();
         setStatus(`Added tile: ${prop.label}`);
       }
     });
-    strip.appendChild(btn);
+
+    const dismiss = document.createElement('button');
+    dismiss.className = 'ds-btn';
+    dismiss.type = 'button';
+    dismiss.setAttribute('aria-label', 'Dismiss suggestion');
+    dismiss.textContent = '×';
+    dismiss.addEventListener('click', () => {
+      chrome.runtime.sendMessage({ type: 'DS_PROPOSAL_FEEDBACK', query: prop.label || '', url: prop.url, accepted: false }, () => { void chrome.runtime?.lastError; });
+      group.remove();
+      setStatus(`Dismissed: ${prop.label}`);
+    });
+
+    group.appendChild(btn);
+    group.appendChild(dismiss);
+    strip.appendChild(group);
   }
 }
 
@@ -231,7 +251,7 @@ document.getElementById('add-tile-form').addEventListener('submit', async (e) =>
 
 document.getElementById('btn-sync').addEventListener('click', () => {
   setStatus('Syncing…');
-  chrome.runtime.sendMessage({ type: 'DS_BRIDGE_SYNC' }, (resp) => {
+  chrome.runtime.sendMessage({ type: 'DS_BRIDGE_SYNC', manual: true }, (resp) => {
     setStatus(resp?.ok ? 'Synced from desktop' : 'Desktop offline — local theme active');
   });
 });
@@ -251,6 +271,10 @@ document.getElementById('btn-undo').addEventListener('click', async () => {
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area !== 'local') return;
   if (changes[THEME_KEY]) applyThemeToDocument(changes[THEME_KEY].newValue);
+  if (changes[LAYOUT_KEY] && changes[LAYOUT_KEY].newValue && Array.isArray(changes[LAYOUT_KEY].newValue.tiles)) {
+    layout = changes[LAYOUT_KEY].newValue;
+    renderLayout();
+  }
   if (changes.ds_recent_proposals_v1) renderProposals(changes.ds_recent_proposals_v1.newValue || []);
 });
 

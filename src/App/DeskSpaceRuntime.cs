@@ -39,6 +39,8 @@ internal sealed class DeskSpaceRuntime : IDisposable
     private readonly Func<object>? _boardTilesProvider;
     private readonly Action? _openControlAction;
     private readonly Action<string>? _wipeBroadcast;
+    private readonly TimeProvider _timeProvider;
+    private readonly bool _enableE2eTestRpcs;
     private readonly List<CollectorStatus> _collectors = new();
     private WinEventCollector? _winCollector;
     private CancellationTokenSource? _enrichCts;
@@ -68,13 +70,17 @@ internal sealed class DeskSpaceRuntime : IDisposable
         Func<string>? themeJsonProvider = null,
         Func<object>? boardTilesProvider = null,
         Action? openControlAction = null,
-        Action<string>? wipeBroadcast = null)
+        Action<string>? wipeBroadcast = null,
+        TimeProvider? timeProvider = null,
+        bool enableE2eTestRpcs = false)
     {
         _dataDir = dataDir;
         _themeJsonProvider = themeJsonProvider;
         _boardTilesProvider = boardTilesProvider;
         _openControlAction = openControlAction;
         _wipeBroadcast = wipeBroadcast;
+        _timeProvider = timeProvider ?? TimeProvider.System;
+        _enableE2eTestRpcs = enableE2eTestRpcs;
 
         _db = new ContextDb(dataDir);
         _segmenter = new EpisodeSegmenter();
@@ -83,7 +89,22 @@ internal sealed class DeskSpaceRuntime : IDisposable
         _eviction = new TabEvictionPolicy(dim: 4);
         _retriever = new TaskRetriever();
         _initiativeGate = new InitiativeGate();
-        _focusShield = new FocusShieldPolicy();
+        _focusShield = new FocusShieldPolicy(_timeProvider);
+    }
+
+    private static int LocalDayIndex(DateTimeOffset utcNow)
+    {
+        var local = TimeZoneInfo.ConvertTime(utcNow, TimeZoneInfo.Local);
+        return (int)(local.Date - DateTime.UnixEpoch).TotalDays;
+    }
+
+    private void OnPausedClearTransient()
+    {
+        if (_ring.IsPaused)
+        {
+            Volatile.Write(ref _activeRepoRoot, null);
+            Volatile.Write(ref _activeGitBranch, null);
+        }
     }
 
     public void Start(bool startWinEventCollector = true)
@@ -93,6 +114,7 @@ internal sealed class DeskSpaceRuntime : IDisposable
             _db.Open();
             LoadAllModelStates();
             _ring.OnWiped += OnWipedReset;
+            _ring.OnPaused += OnPausedClearTransient;
             _ring.Start();
 
             var winActive = false;
@@ -155,10 +177,14 @@ internal sealed class DeskSpaceRuntime : IDisposable
             info.TsUnixSec, EntityKind.App, key,
             info.Title, info.ExeName, "win_event", source);
 
-        var ep = _segmenter.Observe(info.TsUnixSec, scrubbedKey, scrubbedExe, false, new[] { source, scrubbedExe });
-        if (ep is not null && !_ring.IsPaused)
+        // Avoid BOCPD cross-source poisoning: browser DOM domains arrive via HandleTabEvent.
+        if (source != SnapshotSource.Dom)
         {
-            try { _db.SaveEpisode(ep); } catch { }
+            var ep = _segmenter.Observe(info.TsUnixSec, scrubbedKey, scrubbedExe, false, new[] { source, scrubbedExe });
+            if (ep is not null && !_ring.IsPaused)
+            {
+                try { _db.SaveEpisode(ep); } catch { }
+            }
         }
         if (!_ring.IsPaused)
             RecordTransitionEdge(scrubbedKey, info.TsUnixSec);
@@ -379,12 +405,72 @@ internal sealed class DeskSpaceRuntime : IDisposable
                     HandleFocusSet(msg.Payload);
                     return SerializeOk("ack", msg.RequestId, paused: _ring.IsPaused);
 
+                case "sync_snapshot":
+                    if (msg.ProtocolVersion.HasValue && msg.ProtocolVersion.Value != BridgeProtocol.ProtocolVersion)
+                        return SerializeError(msg.RequestId, "protocol_mismatch");
+                    var snapThemeJson = _themeJsonProvider?.Invoke() ?? new Theme().ExportThemeJson();
+                    using (var snapTdoc = JsonDocument.Parse(snapThemeJson))
+                    {
+                        var syncObj = new
+                        {
+                            deskspace_version = Installer.Version,
+                            db_instance_id = _db.DbInstanceId,
+                            shadow_mode = IsShadowMode,
+                            paused = _ring.IsPaused,
+                            labeled_count = _initiativeGate.LabeledCount,
+                            nags_today = _initiativeGate.NagsUsedToday,
+                            adaptive_alpha = _initiativeGate.AdaptiveAlpha,
+                            effective_cutoff = _initiativeGate.EffectiveConfidenceCutoff,
+                            theme = snapTdoc.RootElement.Clone(),
+                            focus = new
+                            {
+                                rebound_at = _focusShield.ReboundAtUnixSec,
+                                rules = _focusShield.Rules.Select(r => new { domain = r.DomainOrPath, default_enabled = r.DefaultEnabled, rationale = r.Rationale })
+                            },
+                            ia_rules = _iaStore.ActiveRules()
+                        };
+                        return SerializePayload("sync_snapshot", msg.RequestId, syncObj, _ring.IsPaused);
+                    }
+
+                case "focus_eval":
+                    return SerializePayload("focus_decision", msg.RequestId, HandleFocusEval(msg.Payload), _ring.IsPaused);
+
+                case "clock_advance":
+                    if (!_enableE2eTestRpcs) return SerializeError(msg.RequestId, "forbidden");
+                    if (_timeProvider is Program.ManualTimeProvider manualClock &&
+                        msg.Payload is { ValueKind: JsonValueKind.Object } cp &&
+                        cp.TryGetProperty("seconds", out var secEl) && secEl.TryGetInt64(out var secs) &&
+                        secs >= 0 && secs <= 86400L * 365L)
+                    {
+                        manualClock.Advance(secs);
+                    }
+                    return SerializePayload("clock_state", msg.RequestId, new { utc_unix_sec = _timeProvider.GetUtcNow().ToUnixTimeSeconds(), local_day = LocalDayIndex(_timeProvider.GetUtcNow()) }, _ring.IsPaused);
+
+                case "debug_eval_snapshot":
+                    if (!_enableE2eTestRpcs) return SerializeError(msg.RequestId, "forbidden");
+                    return SerializePayload("debug_eval", msg.RequestId, new
+                    {
+                        labeled_count = _initiativeGate.LabeledCount,
+                        shadow_mode = IsShadowMode,
+                        adaptive_alpha = _initiativeGate.AdaptiveAlpha,
+                        effective_cutoff = _initiativeGate.EffectiveConfidenceCutoff,
+                        nags_today = _initiativeGate.NagsUsedToday,
+                        entity_count = SafeEntityCount(),
+                        db_bytes = _db.DbSizeBytes(),
+                        ftrl_features = _retriever.Ftrl.TrackedFeatureCount,
+                        micro_switches = _segmenter.MicroSwitchCount,
+                        active_episode = _segmenter.HasActiveEpisode,
+                        db_instance_id = _db.DbInstanceId,
+                        utc_unix_sec = _timeProvider.GetUtcNow().ToUnixTimeSeconds(),
+                        local_day = LocalDayIndex(_timeProvider.GetUtcNow())
+                    }, _ring.IsPaused);
+
                 case "focus_pause":
                     var mins = 25;
                     if (msg.Payload is { ValueKind: JsonValueKind.Object } fp && fp.TryGetProperty("minutes", out var mEl) && mEl.TryGetInt32(out var mv))
                         mins = mv;
                     var pauseEpoch = Volatile.Read(ref _wipeEpoch);
-                    var rebound = _focusShield.PauseTemporarily(DateTimeOffset.UtcNow.ToUnixTimeSeconds(), mins);
+                    var rebound = _focusShield.PauseTemporarily(_timeProvider.GetUtcNow().ToUnixTimeSeconds(), mins);
                     SaveAllModelStates(pauseEpoch);
                     return SerializePayload("focus_paused", msg.RequestId, new { rebound_at = rebound }, _ring.IsPaused);
 
@@ -403,6 +489,16 @@ internal sealed class DeskSpaceRuntime : IDisposable
         }
     }
 
+    /// <summary>Single shared feature builder for BOTH train and serve — structurally eliminates train-serve skew.</summary>
+    internal static double[] BuildEvictionFeatures(double ramMb, double idleMin, double domainPrior) =>
+        new[]
+        {
+            Math.Min(1.0, Math.Clamp(ramMb, 10.0, 2000.0) / 500.0),
+            Math.Min(1.0, Math.Clamp(idleMin, 0.0, 1440.0) / 120.0),
+            Math.Clamp(domainPrior, 0.0, 1.0),
+            1.0
+        };
+
     private void HandleTabEvent(JsonElement? payload)
     {
         if (payload is not { ValueKind: JsonValueKind.Object } p || _ring.IsPaused) return;
@@ -410,14 +506,16 @@ internal sealed class DeskSpaceRuntime : IDisposable
         var title = p.TryGetProperty("title", out var t) ? t.GetString() ?? "" : "";
         var domain = p.TryGetProperty("domain", out var d) ? d.GetString() ?? "" : "";
         var action = p.TryGetProperty("action", out var a) ? a.GetString() ?? "activated" : "activated";
-        var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        var now = _timeProvider.GetUtcNow().ToUnixTimeSeconds();
 
         var epoch = Volatile.Read(ref _wipeEpoch);
         if (!string.IsNullOrWhiteSpace(url))
         {
             var scrubbedUrl = SecretScrubber.ScrubUrl(url);
             var scrubbedDom = SecretScrubber.ScrubText(domain);
-            _ring.EnqueueScrubbed(now, EntityKind.Url, url, title, domain, action, SnapshotSource.Dom);
+            // Pass scrubbed tab title as anchor so visited tabs are FTS5-searchable without manual snapshot clicks.
+            _ring.EnqueueScrubbed(now, EntityKind.Url, url, title, domain, action, SnapshotSource.Dom,
+                anchors: string.IsNullOrWhiteSpace(title) ? null : title);
             var ep = _segmenter.Observe(now, scrubbedUrl, scrubbedDom, false, new[] { "browser", scrubbedDom });
             if (ep is not null && Volatile.Read(ref _wipeEpoch) == epoch)
             {
@@ -430,16 +528,28 @@ internal sealed class DeskSpaceRuntime : IDisposable
         if (p.TryGetProperty("reactivated", out var rEl) && (rEl.ValueKind is JsonValueKind.True or JsonValueKind.False))
         {
             var label = rEl.GetBoolean() ? 1.0 : 0.0;
+            var scrubbedDom = SecretScrubber.ScrubText(domain);
             var ram = p.TryGetProperty("ram_mb", out var rm) && rm.TryGetDouble(out var rmd) ? Math.Clamp(rmd, 10, 2000) : 180.0;
             var idle = p.TryGetProperty("idle_min", out var im) && im.TryGetDouble(out var imd) ? Math.Clamp(imd, 0, 1440) : 60.0;
-            var feat = new[] { Math.Min(1.0, ram / 500.0), Math.Min(1.0, idle / 120.0), label > 0.5 ? 0.6 : 0.4, 1.0 };
-            if (Volatile.Read(ref _wipeEpoch) == epoch && _eviction.Update(feat, label, SecretScrubber.ScrubText(domain), idle))
+            // Zero label leakage & zero train-serve skew: use shared BuildEvictionFeatures identically in train and serve.
+            var feat = BuildEvictionFeatures(ram, idle, _eviction.GetGroupPrior(scrubbedDom));
+            if (Volatile.Read(ref _wipeEpoch) == epoch && _eviction.Update(feat, label, scrubbedDom, idle))
             {
                 _initiativeGate.RecordObservation();
                 UpdateShadowStatusLabels();
                 if (_initiativeGate.LabeledCount % 10 == 0) SaveAllModelStates(epoch);
             }
         }
+    }
+
+    private object HandleFocusEval(JsonElement? payload)
+    {
+        if (payload is not { ValueKind: JsonValueKind.Object } p)
+            return new { action = "Allow", rationale = (string?)null, rebound_at = (long?)null };
+        var url = p.TryGetProperty("url", out var uEl) ? uEl.GetString() ?? "" : "";
+        var priorVisits = p.TryGetProperty("prior_visits", out var vEl) && vEl.TryGetInt32(out var pv) ? Math.Max(0, pv) : 0;
+        var dec = _focusShield.Evaluate(url, _timeProvider.GetUtcNow().ToUnixTimeSeconds(), priorVisits);
+        return new { action = dec.Action.ToString(), rationale = dec.Rationale, rebound_at = dec.ReboundAtUnixSec };
     }
 
     private object HandleEvictRank(JsonElement? payload)
@@ -457,12 +567,14 @@ internal sealed class DeskSpaceRuntime : IDisposable
                 protectedDomains.Add(rule.TargetKey.Trim().ToLowerInvariant().TrimStart('.'));
         }
 
+        var repoName = ActiveRepoRoot is { Length: > 0 } rr ? Path.GetFileName(rr).ToLowerInvariant() : "";
         var candidates = new List<TabCandidate>();
         foreach (var el in tabsEl.EnumerateArray())
         {
             if (el.ValueKind != JsonValueKind.Object) continue;
             var id = el.TryGetProperty("tab_id", out var idEl) && idEl.TryGetInt32(out var iv) ? iv : 0;
             var dom = el.TryGetProperty("domain", out var dEl) ? dEl.GetString() ?? "" : "";
+            var title = el.TryGetProperty("title", out var tEl) ? tEl.GetString() ?? "" : "";
             var normDom = dom.Trim().ToLowerInvariant();
             if (protectedDomains.Any(pd => normDom == pd || normDom.EndsWith("." + pd, StringComparison.Ordinal)))
                 continue;
@@ -473,9 +585,10 @@ internal sealed class DeskSpaceRuntime : IDisposable
             var audio = el.TryGetProperty("is_audible", out var au) && au.ValueKind == JsonValueKind.True;
             var dirty = el.TryGetProperty("has_dirty_form", out var di) && di.ValueKind == JsonValueKind.True;
             var challenge = el.TryGetProperty("is_challenge", out var ch) && ch.ValueKind == JsonValueKind.True;
+            var matchesIde = repoName.Length >= 3 && (normDom.Contains(repoName, StringComparison.Ordinal) || title.Contains(repoName, StringComparison.OrdinalIgnoreCase));
             candidates.Add(new TabCandidate(
-                id, dom, "browser", ram, idle, active, pinned, audio, dirty, challenge, false,
-                new[] { Math.Min(1.0, ram / 500.0), Math.Min(1.0, idle / 120.0), 0.5, 1.0 }));
+                id, dom, "browser", ram, idle, active, pinned, audio, dirty, challenge, matchesIde,
+                BuildEvictionFeatures(ram, idle, _eviction.GetGroupPrior(normDom))));
         }
         return _eviction.RankForEviction(candidates)
             .Where(r => r.Eligible)
@@ -502,13 +615,17 @@ internal sealed class DeskSpaceRuntime : IDisposable
             ? qEl.GetString() ?? ""
             : "";
         if (string.IsNullOrWhiteSpace(query)) return Array.Empty<object>();
-        var day = (int)(DateTimeOffset.UtcNow.ToUnixTimeSeconds() / 86400);
+        var utcNow = _timeProvider.GetUtcNow();
+        var day = LocalDayIndex(utcNow);
         var hits = _retriever.Retrieve(_db, query, day, topK: 3, _iaStore)
             .Where(h => h.CanonicalKey.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
                         h.CanonicalKey.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
             .ToArray();
         if (hits.Length == 0) return Array.Empty<object>();
-        var confidence = Math.Clamp(hits[0].Score * 12.0, 0.0, 0.99);
+        // Calibrated relevance confidence so rank-#1 RRF hits can clear 0.65 post-shadow while backing off as adaptiveAlpha tightens.
+        var confidence = Math.Clamp(
+            hits[0].Bm25RankScore * 40.0 + 0.25 * hits[0].FtrlBoost + 0.20 * hits[0].EdgeBoost + (hits[0].Score >= 0.5 ? 0.30 : 0.0),
+            0.0, 0.99);
         if (!_initiativeGate.ShouldSurface(confidence, day))
             return Array.Empty<object>();
         return hits.Select(h => new { label = h.Title, url = h.CanonicalKey }).ToArray();
@@ -524,8 +641,9 @@ internal sealed class DeskSpaceRuntime : IDisposable
              !url.StartsWith("https://", StringComparison.OrdinalIgnoreCase))) return;
         var accepted = p.TryGetProperty("accepted", out var aEl) && aEl.ValueKind == JsonValueKind.True;
         var epoch = Volatile.Read(ref _wipeEpoch);
-        var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-        var day = (int)(now / 86400L);
+        var utcNow = _timeProvider.GetUtcNow();
+        var now = utcNow.ToUnixTimeSeconds();
+        var day = LocalDayIndex(utcNow);
         var tokens = TaskRetriever.Tokenize(query);
         if (tokens.Count > 0 && Volatile.Read(ref _wipeEpoch) == epoch)
         {
@@ -557,7 +675,7 @@ internal sealed class DeskSpaceRuntime : IDisposable
             ? string.Join(",", kEl.EnumerateArray().Take(20).Select(x => x.GetString()).Where(x => !string.IsNullOrEmpty(x)))
             : null;
         var dom = Uri.TryCreate(url, UriKind.Absolute, out var uri) ? uri.Host : "";
-        _ring.EnqueueScrubbed(DateTimeOffset.UtcNow.ToUnixTimeSeconds(), EntityKind.Url, url, title, dom, "snapshot", SnapshotSource.Dom, anchors, excerpt, kw);
+        _ring.EnqueueScrubbed(_timeProvider.GetUtcNow().ToUnixTimeSeconds(), EntityKind.Url, url, title, dom, "snapshot", SnapshotSource.Dom, anchors, excerpt, kw);
     }
 
     private byte[] HandleIaSet(string? reqId, JsonElement? payload)
