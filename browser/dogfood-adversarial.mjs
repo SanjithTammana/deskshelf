@@ -14,13 +14,14 @@ import { fileURLToPath } from 'node:url';
  *     <-> NativeAOT dist/win-arm64/DeskSpaceHost.exe
  *     <-> dist/win-arm64/DeskShelf.exe --deskspace-e2e-server <readyFile>
  *
- * Runs 6 adversarial ("opposable") user archetypes across 30 compressed virtual days:
+ * Runs 7 adversarial ("opposable") user archetypes across 30 compressed virtual days:
  *   1. The Skeptic (crosses Shadow Mode 0->40, dismisses 85% of proposals, checks AgACI backoff + 8/day cap)
  *   2. The Distracted Crammer (blocks x.com/reddit.com, checks dropbox/latex NOT blocked, escalation ladder, 2-step Remove)
  *   3. The Tab Hoarder (65 tabs + active/pinned/audible/dirty/challenge + SLEEP-protected domain & subdomain + Chapelle 60m)
  *   4. The Privacy Paranoid (canary secrets + WIPE rotates db_instance_id + clears browser IA/proposals/focus caches)
  *   5. The Chaos / Flapping User (hard-kills DeskShelf.exe, restarts, manual #btn-sync < 1500ms bypassing 30s cooldown)
  *   6. The Context-Hopper / Regime Shifter (virtual local-midnight rollover resets nags_today, Day-15 domain pivot)
+ *   7. The Multi-Project Power Multitasker (3 interleaved projects -> >=3 threads, cold junk evicted before parallel tabs)
  *
  * Test-only RPCs (`clock_advance`, `debug_eval_snapshot`) go directly to NativeAOT DeskSpaceHost.exe
  * over 4-byte LE stdio framing — ZERO test backdoors exist in browser/*.js.
@@ -417,6 +418,41 @@ try {
   const dbgDay30 = (await hostRpc({ type: 'debug_eval_snapshot', request_id: 'd30' })).payload;
   report.archetypes.context_hopper = { passed: true, day_before: dayBefore, day_after: dayAfter, nags_reset_cleanly: true, day30_db_bytes: dbgDay30.db_bytes };
 
+  // =========================================================================
+  // ARCHETYPE 7: THE MULTI-PROJECT POWER MULTITASKER (3 interleaved projects)
+  // =========================================================================
+  const mpEvents = [
+    { url: 'https://alpha-api.dev/spec', title: 'Alpha shader API spec', domain: 'alpha-api.dev' },
+    { url: 'https://beta-billing.app/invoices', title: 'Beta billing webhooks', domain: 'beta-billing.app' },
+    { url: 'https://gamma-paper.org/abs/1', title: 'Gamma sparse attention paper', domain: 'gamma-paper.org' },
+    { url: 'https://alpha-api.dev/bench', title: 'Alpha shader latency benchmark', domain: 'alpha-api.dev' },
+    { url: 'https://beta-billing.app/retry', title: 'Beta billing retry queue', domain: 'beta-billing.app' },
+    { url: 'https://gamma-paper.org/pdf/1', title: 'Gamma sparse attention notes', domain: 'gamma-paper.org' }
+  ];
+  for (const ev of mpEvents) {
+    await sendExt({ type: 'DS_TAB_EVENT', payload: { ...ev, action: 'activated' } });
+  }
+  const threadsResp = await sendExt({ type: 'DS_THREADS_GET' });
+  const activeThreads = threadsResp?.data?.payload || [];
+  assert.ok(activeThreads.length >= 3, `Expected >= 3 parallel project threads, got ${activeThreads.length}`);
+
+  const mpRank = (await sendExt({
+    type: 'DS_EVICT_RANK',
+    tabs: [
+      { tab_id: 201, domain: 'alpha-api.dev', title: 'Alpha shader API spec', ram_mb: 260, idle_min: 50 },
+      { tab_id: 202, domain: 'beta-billing.app', title: 'Beta billing webhooks', ram_mb: 260, idle_min: 50 },
+      { tab_id: 203, domain: 'cold-unrelated-junk.example', title: 'Old meme page', ram_mb: 260, idle_min: 50 }
+    ]
+  }))?.data?.payload || [];
+  assert.equal(mpRank.length, 3, 'Expected all 3 tabs ranked post-shadow');
+  assert.equal(mpRank[0].tab_id, 203, `Cold junk must be evicted BEFORE hot parallel project tabs, got order: ${JSON.stringify(mpRank)}`);
+  report.archetypes.multi_project_multitasker = {
+    passed: true,
+    active_threads: activeThreads.length,
+    cold_junk_evicted_first: true,
+    labels: activeThreads.slice(0, 4).map((t) => t.label)
+  };
+
   assert.equal(consoleErrors.length, 0, 'Brave console errors: ' + consoleErrors.join('; '));
   assert.equal(exceptions.length, 0, 'Brave uncaught exceptions: ' + exceptions.join('; '));
   report.metrics.console_errors = 0;
@@ -426,7 +462,7 @@ try {
 
   fs.mkdirSync(path.dirname(reportPath), { recursive: true });
   fs.writeFileSync(reportPath, JSON.stringify(report, null, 2), 'utf8');
-  console.log(`ADVERSARIAL_DOGFOOD_OK: 6/6 archetypes passed in ${(report.metrics.total_wall_ms / 1000).toFixed(1)}s | sync=${syncLatencyMs}ms | recovery=${recoveryMs}ms | db=${dbgDay30.db_bytes}B | 0 errors`);
+  console.log(`ADVERSARIAL_DOGFOOD_OK: 7/7 archetypes passed in ${(report.metrics.total_wall_ms / 1000).toFixed(1)}s | sync=${syncLatencyMs}ms | recovery=${recoveryMs}ms | db=${dbgDay30.db_bytes}B | 0 errors`);
   ws.close();
 } catch (err) {
   report.failures.push(String(err?.stack || err));

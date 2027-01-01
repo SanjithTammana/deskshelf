@@ -12,7 +12,8 @@ internal sealed record TabCandidate(
     bool HasDirtyForm,
     bool IsNonDiscardableChallenge,
     bool MatchesActiveIdeProject,
-    double[] Features);
+    double[] Features,
+    bool InHotParallelThread = false);
 
 internal sealed record TabEvictionScore(int TabId, bool Eligible, string? VetoReason, double PredictedReactivate, double LhdDensity);
 
@@ -162,9 +163,10 @@ internal sealed class TabEvictionPolicy
             var (mean, variance) = PredictRaw(tab.Features);
             var prior = GetGroupPrior(tab.Domain);
             var ideBoost = tab.MatchesActiveIdeProject ? 0.25 : 0.0;
+            var parallelBoost = tab.InHotParallelThread ? 0.20 : 0.0;
             // Conservative optimistic term keeps high-uncertainty tabs slightly safer from premature sleep (F-C12).
             var ucbBoost = 0.05 * Math.Sqrt(variance);
-            var pReact = Math.Clamp(0.55 * mean + 0.45 * prior + ideBoost + ucbBoost, 0.01, 0.99);
+            var pReact = Math.Clamp(0.55 * mean + 0.45 * prior + ideBoost + parallelBoost + ucbBoost, 0.01, 0.99);
             var safeRam = double.IsFinite(tab.RamMb) && tab.RamMb > 1.0 ? tab.RamMb : 1.0;
             // LHD hit density: lower = better candidate to sleep first; map NaN to PositiveInfinity (never evict first).
             var lhd = double.IsFinite(pReact) ? pReact / safeRam : double.PositiveInfinity;

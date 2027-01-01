@@ -236,6 +236,17 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     return true;
   }
 
+  if (msg.type === 'DS_THREADS_GET') {
+    (async () => {
+      const resp = await sendBridgeMessage({
+        type: 'threads_get',
+        request_id: 'th_' + Date.now()
+      });
+      sendResponse(resp);
+    })();
+    return true;
+  }
+
   if (msg.type === 'DS_FOCUS_EVAL') {
     (async () => {
       const resp = await sendBridgeMessage({

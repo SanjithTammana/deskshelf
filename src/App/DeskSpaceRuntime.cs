@@ -24,6 +24,7 @@ internal sealed class DeskSpaceRuntime : IDisposable
     private const string ModelFtrl = "task_ftrl_v1";
     private const string ModelGate = "initiative_gate_v1";
     private const string ModelFocus = "focus_shield_v1";
+    private const string ModelThreads = "multi_project_v1";
 
     private readonly object _stateLock = new();
     private readonly string _dataDir;
@@ -35,6 +36,7 @@ internal sealed class DeskSpaceRuntime : IDisposable
     private readonly TaskRetriever _retriever;
     private readonly InitiativeGate _initiativeGate;
     private readonly FocusShieldPolicy _focusShield;
+    private readonly MultiProjectTracker _multiProject;
     private readonly Func<string>? _themeJsonProvider;
     private readonly Func<object>? _boardTilesProvider;
     private readonly Action? _openControlAction;
@@ -46,6 +48,7 @@ internal sealed class DeskSpaceRuntime : IDisposable
     private CancellationTokenSource? _enrichCts;
     private string? _activeRepoRoot;
     private string? _activeGitBranch;
+    private string[] _activeRepoRoots = Array.Empty<string>();
     private string? _lastEntityKey;
     private string? _startupError;
     private long _wipeEpoch;
@@ -59,7 +62,9 @@ internal sealed class DeskSpaceRuntime : IDisposable
     public TaskRetriever Retriever => _retriever;
     public InitiativeGate Gate => _initiativeGate;
     public FocusShieldPolicy FocusShield => _focusShield;
+    public MultiProjectTracker MultiProject => _multiProject;
     public string? ActiveRepoRoot => Volatile.Read(ref _activeRepoRoot);
+    public IReadOnlyList<string> ActiveRepoRoots => Volatile.Read(ref _activeRepoRoots);
     public string? ActiveGitBranch => Volatile.Read(ref _activeGitBranch);
     public string? StartupError => _startupError;
     public bool IsShadowMode => _initiativeGate.LabeledCount < MinShadowObservations;
@@ -90,6 +95,7 @@ internal sealed class DeskSpaceRuntime : IDisposable
         _retriever = new TaskRetriever();
         _initiativeGate = new InitiativeGate();
         _focusShield = new FocusShieldPolicy(_timeProvider);
+        _multiProject = new MultiProjectTracker();
     }
 
     private static int LocalDayIndex(DateTimeOffset utcNow)
@@ -104,6 +110,7 @@ internal sealed class DeskSpaceRuntime : IDisposable
         {
             Volatile.Write(ref _activeRepoRoot, null);
             Volatile.Write(ref _activeGitBranch, null);
+            Volatile.Write(ref _activeRepoRoots, Array.Empty<string>());
         }
     }
 
@@ -167,12 +174,21 @@ internal sealed class DeskSpaceRuntime : IDisposable
         return SnapshotSource.Uia;
     }
 
+    internal static bool IsMediaOrMeeting(string exeOrDomain)
+    {
+        var lower = (exeOrDomain ?? "").ToLowerInvariant();
+        return lower.Contains("zoom") || lower.Contains("teams") || lower.Contains("discord") ||
+               lower.Contains("meet.google") || lower.Contains("spotify") || lower.Contains("vlc") ||
+               lower.Contains("obs");
+    }
+
     private void HandleWindowChanged(WindowEventInfo info)
     {
         var source = MapExeToSource(info.ExeName);
         var key = info.ExePath.Length > 0 ? info.ExePath : info.ClassName;
         var scrubbedKey = SecretScrubber.ScrubText(key);
         var scrubbedExe = SecretScrubber.ScrubText(info.ExeName);
+        var scrubbedTitle = SecretScrubber.ScrubText(info.Title);
         _ring.EnqueueScrubbed(
             info.TsUnixSec, EntityKind.App, key,
             info.Title, info.ExeName, "win_event", source);
@@ -180,10 +196,18 @@ internal sealed class DeskSpaceRuntime : IDisposable
         // Avoid BOCPD cross-source poisoning: browser DOM domains arrive via HandleTabEvent.
         if (source != SnapshotSource.Dom)
         {
-            var ep = _segmenter.Observe(info.TsUnixSec, scrubbedKey, scrubbedExe, false, new[] { source, scrubbedExe });
+            var isMedia = IsMediaOrMeeting(scrubbedExe) || IsMediaOrMeeting(scrubbedTitle);
+            var ep = _segmenter.Observe(info.TsUnixSec, scrubbedKey, scrubbedExe, isMedia, new[] { source, scrubbedExe });
             if (ep is not null && !_ring.IsPaused)
             {
                 try { _db.SaveEpisode(ep); } catch { }
+            }
+            if (!_ring.IsPaused)
+            {
+                var matchedRepo = source == SnapshotSource.Ide
+                    ? MatchRepoFromTitle(scrubbedTitle, ActiveRepoRoots)
+                    : null;
+                _multiProject.Observe(info.TsUnixSec, scrubbedKey, scrubbedExe, scrubbedTitle, new[] { source }, matchedRepo);
             }
         }
         if (!_ring.IsPaused)
@@ -191,6 +215,18 @@ internal sealed class DeskSpaceRuntime : IDisposable
 
         if (source == SnapshotSource.Ide && !_ring.IsPaused)
             ScheduleSecondaryEnrichment();
+    }
+
+    private static string? MatchRepoFromTitle(string title, IReadOnlyList<string> repos)
+    {
+        if (string.IsNullOrWhiteSpace(title) || repos.Count == 0) return null;
+        foreach (var repo in repos)
+        {
+            var name = Path.GetFileName(repo.TrimEnd('\\', '/'));
+            if (name.Length >= 3 && title.Contains(name, StringComparison.OrdinalIgnoreCase))
+                return repo;
+        }
+        return repos[0];
     }
 
     private void ScheduleSecondaryEnrichment()
@@ -205,12 +241,18 @@ internal sealed class DeskSpaceRuntime : IDisposable
             {
                 await Task.Delay(2000, cts.Token).ConfigureAwait(false);
                 if (_ring.IsPaused || cts.IsCancellationRequested || Volatile.Read(ref _wipeEpoch) != epochAtStart) return;
-                var ws = IdeStateAdapter.ReadVsCodeWorkspaces().FirstOrDefault()
-                         ?? IdeStateAdapter.ReadJetBrainsProjects().FirstOrDefault();
-                if (ws is not null && Volatile.Read(ref _wipeEpoch) == epochAtStart)
+                var allRepos = IdeStateAdapter.ReadVsCodeWorkspaces()
+                    .Concat(IdeStateAdapter.ReadJetBrainsProjects())
+                    .Select(w => w.FolderPath)
+                    .Where(p => !string.IsNullOrWhiteSpace(p))
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .Take(8)
+                    .ToArray();
+                if (allRepos.Length > 0 && Volatile.Read(ref _wipeEpoch) == epochAtStart)
                 {
-                    Volatile.Write(ref _activeRepoRoot, ws.FolderPath);
-                    var git = GitHeadReader.TryRead(ws.FolderPath);
+                    Volatile.Write(ref _activeRepoRoots, allRepos);
+                    Volatile.Write(ref _activeRepoRoot, allRepos[0]);
+                    var git = GitHeadReader.TryRead(allRepos[0]);
                     if (Volatile.Read(ref _wipeEpoch) == epochAtStart)
                         Volatile.Write(ref _activeGitBranch, git?.BranchOrHead);
                 }
@@ -232,8 +274,10 @@ internal sealed class DeskSpaceRuntime : IDisposable
             _retriever.Ftrl.Reset();
             _initiativeGate.Reset();
             _focusShield.Reset();
+            _multiProject.Reset();
             Volatile.Write(ref _activeRepoRoot, null);
             Volatile.Write(ref _activeGitBranch, null);
+            Volatile.Write(ref _activeRepoRoots, Array.Empty<string>());
             _lastEntityKey = null;
         }
         UpdateShadowStatusLabels();
@@ -292,6 +336,7 @@ internal sealed class DeskSpaceRuntime : IDisposable
                 _db.SaveModelState(ModelFtrl, LazyFtrl.StateVersion, _retriever.Ftrl.ExportState());
                 _db.SaveModelState(ModelGate, InitiativeGate.StateVersion, _initiativeGate.ExportState());
                 _db.SaveModelState(ModelFocus, FocusShieldPolicy.StateVersion, _focusShield.ExportState());
+                _db.SaveModelState(ModelThreads, MultiProjectTracker.StateVersion, _multiProject.ExportState());
             }
             catch (Exception ex) { Log.Write($"deskspace save model_state: {ex.Message}"); }
         }
@@ -303,6 +348,7 @@ internal sealed class DeskSpaceRuntime : IDisposable
         LoadOne(ModelFtrl, LazyFtrl.StateVersion, b => _retriever.Ftrl.TryImportState(b), _retriever.Ftrl.Reset);
         LoadOne(ModelGate, InitiativeGate.StateVersion, b => _initiativeGate.TryImportState(b), _initiativeGate.Reset);
         LoadOne(ModelFocus, FocusShieldPolicy.StateVersion, b => _focusShield.TryImportState(b), _focusShield.Reset);
+        LoadOne(ModelThreads, MultiProjectTracker.StateVersion, b => _multiProject.TryImportState(b), _multiProject.Reset);
         UpdateShadowStatusLabels();
     }
 
@@ -435,6 +481,20 @@ internal sealed class DeskSpaceRuntime : IDisposable
                 case "focus_eval":
                     return SerializePayload("focus_decision", msg.RequestId, HandleFocusEval(msg.Payload), _ring.IsPaused);
 
+                case "threads_get":
+                    var threadNow = _timeProvider.GetUtcNow().ToUnixTimeSeconds();
+                    return SerializePayload("threads", msg.RequestId, _multiProject.GetActiveThreads(threadNow).Select(t => new
+                    {
+                        thread_id = t.ThreadId,
+                        label = t.Label,
+                        domains = t.Domains,
+                        repos = t.Repos,
+                        switch_count = t.SwitchCount,
+                        total_active_sec = t.TotalActiveSec,
+                        last_active_unix_sec = t.LastActiveUnixSec,
+                        recent_url_count = t.RecentUrlCount
+                    }).ToArray(), _ring.IsPaused);
+
                 case "clock_advance":
                     if (!_enableE2eTestRpcs) return SerializeError(msg.RequestId, "forbidden");
                     if (_timeProvider is Program.ManualTimeProvider manualClock &&
@@ -513,16 +573,22 @@ internal sealed class DeskSpaceRuntime : IDisposable
         {
             var scrubbedUrl = SecretScrubber.ScrubUrl(url);
             var scrubbedDom = SecretScrubber.ScrubText(domain);
+            var scrubbedTitle = SecretScrubber.ScrubText(title);
             // Pass scrubbed tab title as anchor so visited tabs are FTS5-searchable without manual snapshot clicks.
             _ring.EnqueueScrubbed(now, EntityKind.Url, url, title, domain, action, SnapshotSource.Dom,
                 anchors: string.IsNullOrWhiteSpace(title) ? null : title);
-            var ep = _segmenter.Observe(now, scrubbedUrl, scrubbedDom, false, new[] { "browser", scrubbedDom });
+            var isMedia = IsMediaOrMeeting(scrubbedDom) || IsMediaOrMeeting(scrubbedTitle);
+            var ep = _segmenter.Observe(now, scrubbedUrl, scrubbedDom, isMedia, new[] { "browser", scrubbedDom });
             if (ep is not null && Volatile.Read(ref _wipeEpoch) == epoch)
             {
                 try { _db.SaveEpisode(ep); } catch { }
             }
             if (Volatile.Read(ref _wipeEpoch) == epoch)
+            {
+                var matchedRepo = MatchRepoFromTitle($"{scrubbedDom} {scrubbedTitle}", ActiveRepoRoots);
+                _multiProject.Observe(now, scrubbedUrl, scrubbedDom, scrubbedTitle, new[] { "browser" }, matchedRepo);
                 RecordTransitionEdge(scrubbedUrl, now);
+            }
         }
 
         if (p.TryGetProperty("reactivated", out var rEl) && (rEl.ValueKind is JsonValueKind.True or JsonValueKind.False))
@@ -567,7 +633,12 @@ internal sealed class DeskSpaceRuntime : IDisposable
                 protectedDomains.Add(rule.TargetKey.Trim().ToLowerInvariant().TrimStart('.'));
         }
 
-        var repoName = ActiveRepoRoot is { Length: > 0 } rr ? Path.GetFileName(rr).ToLowerInvariant() : "";
+        var now = _timeProvider.GetUtcNow().ToUnixTimeSeconds();
+        var repoNames = ActiveRepoRoots
+            .Select(r => Path.GetFileName(r.TrimEnd('\\', '/')).ToLowerInvariant())
+            .Where(n => n.Length >= 3)
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
         var candidates = new List<TabCandidate>();
         foreach (var el in tabsEl.EnumerateArray())
         {
@@ -585,10 +656,12 @@ internal sealed class DeskSpaceRuntime : IDisposable
             var audio = el.TryGetProperty("is_audible", out var au) && au.ValueKind == JsonValueKind.True;
             var dirty = el.TryGetProperty("has_dirty_form", out var di) && di.ValueKind == JsonValueKind.True;
             var challenge = el.TryGetProperty("is_challenge", out var ch) && ch.ValueKind == JsonValueKind.True;
-            var matchesIde = repoName.Length >= 3 && (normDom.Contains(repoName, StringComparison.Ordinal) || title.Contains(repoName, StringComparison.OrdinalIgnoreCase));
+            var matchesIde = repoNames.Any(rn => normDom.Contains(rn, StringComparison.Ordinal) || title.Contains(rn, StringComparison.OrdinalIgnoreCase));
+            var inHotParallel = _multiProject.IsHotParallelDomain(normDom, now);
             candidates.Add(new TabCandidate(
                 id, dom, "browser", ram, idle, active, pinned, audio, dirty, challenge, matchesIde,
-                BuildEvictionFeatures(ram, idle, _eviction.GetGroupPrior(normDom))));
+                BuildEvictionFeatures(ram, idle, _eviction.GetGroupPrior(normDom)),
+                InHotParallelThread: inHotParallel));
         }
         return _eviction.RankForEviction(candidates)
             .Where(r => r.Eligible)
