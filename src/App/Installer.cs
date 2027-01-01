@@ -258,6 +258,40 @@ internal static class Installer
     }
 
     /// <summary>
+    /// Ensures the HKCU Native Messaging bridge is registered when upgrading from legacy DeskShelf builds
+    /// (missing registry entry, deleted manifest, or moved host executable). Returns true if (re-)registered.
+    /// </summary>
+    internal static bool EnsureBridgeRegisteredIfMissing(string appDir, string dataDir, RegistryKey? hkcuOverride = null)
+    {
+        var root = hkcuOverride ?? Registry.CurrentUser;
+        const string probeSubKey = @"Software\Google\Chrome\NativeMessagingHosts\" + Bridge.BridgeProtocol.HostName;
+        try
+        {
+            using var existingKey = root.OpenSubKey(probeSubKey, writable: false);
+            var existingManifest = existingKey?.GetValue("") as string;
+            if (!string.IsNullOrWhiteSpace(existingManifest) && File.Exists(existingManifest))
+            {
+                using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllBytes(existingManifest));
+                if (doc.RootElement.ValueKind == System.Text.Json.JsonValueKind.Object &&
+                    doc.RootElement.TryGetProperty("path", out var pathEl) &&
+                    pathEl.GetString() is { Length: > 0 } hostPath &&
+                    File.Exists(hostPath))
+                {
+                    return false;
+                }
+            }
+        }
+        catch { /* Treat corrupt or unreadable manifest as missing and heal cleanly. */ }
+
+        var preferredHost = Bridge.NativeMessagingInstaller.ResolvePreferredHostExe(appDir);
+        var dsDataDir = Path.Combine(Path.GetFullPath(dataDir), "deskspace");
+        var manifestPath = Bridge.NativeMessagingInstaller.WriteHostManifest(
+            dsDataDir, preferredHost, new[] { Bridge.NativeMessagingInstaller.OfficialExtensionId });
+        Bridge.NativeMessagingInstaller.RegisterAllBrowsers(manifestPath, hkcuOverride);
+        return true;
+    }
+
+    /// <summary>
     /// Installs sibling DeskSpaceHost.exe (when present), writes UTF-8 BOM-less com.deskspace.host.json
     /// using the pinned OfficialExtensionId (never placeholder aaaa...), and registers all 5 HKCU browsers.
     /// </summary>

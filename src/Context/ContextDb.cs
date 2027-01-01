@@ -335,6 +335,43 @@ internal sealed class ContextDb : IDisposable
         }
     }
 
+    public long? TryGetEntityIdByKey(string canonicalKey)
+    {
+        if (string.IsNullOrWhiteSpace(canonicalKey)) return null;
+        lock (_gate)
+        {
+            var conn = RequireOpen();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = "SELECT id FROM context_entities WHERE canonical_key = $k LIMIT 1;";
+            cmd.Parameters.AddWithValue("$k", TextBounds.Clip(canonicalKey, TextBounds.CanonicalKeyMax));
+            var val = cmd.ExecuteScalar();
+            return val is null or DBNull ? null : Convert.ToInt64(val);
+        }
+    }
+
+    public IReadOnlyList<(long DstId, double Weight, int LastActiveDay)> GetActiveWorkflowNeighbors(long srcEntityId, int limit = 10)
+    {
+        lock (_gate)
+        {
+            var conn = RequireOpen();
+            var list = new List<(long, double, int)>();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = """
+                SELECT dst_id, weight, last_active_day
+                FROM workflow_edges
+                WHERE src_id = $src AND t_invalid IS NULL
+                ORDER BY weight DESC
+                LIMIT $lim;
+                """;
+            cmd.Parameters.AddWithValue("$src", srcEntityId);
+            cmd.Parameters.AddWithValue("$lim", Math.Clamp(limit, 1, 50));
+            using var r = cmd.ExecuteReader();
+            while (r.Read())
+                list.Add((r.GetInt64(0), r.GetDouble(1), r.GetInt32(2)));
+            return list;
+        }
+    }
+
     public void RecordFriction(FrictionEvent ev)
     {
         lock (_gate)

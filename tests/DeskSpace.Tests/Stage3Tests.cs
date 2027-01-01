@@ -26,6 +26,9 @@ public sealed class Stage3Tests
         index.AddOrUpdate(99999, target);
         for (var i = 0; i < 2000; i++) index.AddOrUpdate(i, RandVec());
 
+        // 1-call JIT warmup so cold Debug compilation on 2-vCPU CI runners is excluded from scan latency.
+        _ = index.SearchTopK(target, topK: 5);
+
         var sw = Stopwatch.StartNew();
         var hits = index.SearchTopK(target, topK: 5);
         sw.Stop();

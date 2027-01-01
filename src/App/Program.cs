@@ -141,6 +141,15 @@ internal static class Program
                         .ToArray()).Task.WaitAsync(TimeSpan.FromSeconds(2)).GetAwaiter().GetResult(),
                 openControlAction: () => _ = window.Dispatcher.InvokeAsync(() => Control.ControlWindow.ShowSingle(_runtime?.Db, _runtime?.Ring, _runtime?.IaStore, _runtime)));
             _runtime.Start(startWinEventCollector: true);
+            if (Installer.IsThisTheCopyToKeep && Environment.ProcessPath is { Length: > 0 } exePath)
+            {
+                try
+                {
+                    var exeDir = Path.GetDirectoryName(Path.GetFullPath(exePath))!;
+                    Installer.EnsureBridgeRegisteredIfMissing(exeDir, Paths.Data);
+                }
+                catch (Exception ex) { Log.Write($"deskspace bridge auto-register: {ex.GetType().Name} {ex.Message}"); }
+            }
             var allowedClients = BuildAllowedPipeClients();
             bridgeServer = new Bridge.PipeServer(null, allowedClients, _runtime.HandleBridgeMessageAsync);
             bridgeServer.Start();

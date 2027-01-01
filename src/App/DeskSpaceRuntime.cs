@@ -44,6 +44,7 @@ internal sealed class DeskSpaceRuntime : IDisposable
     private CancellationTokenSource? _enrichCts;
     private string? _activeRepoRoot;
     private string? _activeGitBranch;
+    private string? _lastEntityKey;
     private string? _startupError;
     private long _wipeEpoch;
     private bool _disposed;
@@ -159,6 +160,8 @@ internal sealed class DeskSpaceRuntime : IDisposable
         {
             try { _db.SaveEpisode(ep); } catch { }
         }
+        if (!_ring.IsPaused)
+            RecordTransitionEdge(scrubbedKey, info.TsUnixSec);
 
         if (source == SnapshotSource.Ide && !_ring.IsPaused)
             ScheduleSecondaryEnrichment();
@@ -205,8 +208,37 @@ internal sealed class DeskSpaceRuntime : IDisposable
             _focusShield.Reset();
             Volatile.Write(ref _activeRepoRoot, null);
             Volatile.Write(ref _activeGitBranch, null);
+            _lastEntityKey = null;
         }
         UpdateShadowStatusLabels();
+    }
+
+    private void RecordTransitionEdge(string currentKey, long nowUnixSec)
+    {
+        if (string.IsNullOrWhiteSpace(currentKey) || _ring.IsPaused) return;
+        string? prevKey;
+        lock (_stateLock)
+        {
+            prevKey = _lastEntityKey;
+            _lastEntityKey = currentKey;
+        }
+        if (string.IsNullOrWhiteSpace(prevKey) || string.Equals(prevKey, currentKey, StringComparison.Ordinal))
+            return;
+        try
+        {
+            var srcId = _db.TryGetEntityIdByKey(prevKey);
+            var dstId = _db.TryGetEntityIdByKey(currentKey);
+            if (srcId is null || dstId is null || srcId.Value == dstId.Value) return;
+            var day = (int)(nowUnixSec / 86400L);
+            var hour = (int)((nowUnixSec / 3600L) % 24);
+            var hist = new byte[24];
+            if (hour >= 0 && hour < 24) hist[hour] = 1;
+            var isWeekday = DateTimeOffset.FromUnixTimeSeconds(nowUnixSec).DayOfWeek is not (DayOfWeek.Saturday or DayOfWeek.Sunday);
+            _db.UpsertWorkflowEdge(new WorkflowEdge(
+                srcId.Value, dstId.Value, "transition", 1.0, day, hist,
+                isWeekday ? 1.0 : 0.0, nowUnixSec, null, nowUnixSec, null, nowUnixSec));
+        }
+        catch { }
     }
 
     private void UpdateShadowStatusLabels()
@@ -319,6 +351,10 @@ internal sealed class DeskSpaceRuntime : IDisposable
                 case "proposals_get":
                     return SerializePayload("proposals", msg.RequestId, HandleProposalsGet(msg.Payload), _ring.IsPaused);
 
+                case "proposal_feedback":
+                    HandleProposalFeedback(msg.Payload);
+                    return SerializeOk("ack", msg.RequestId, paused: _ring.IsPaused);
+
                 case "snapshot_ingest":
                     HandleSnapshotIngest(msg.Payload);
                     return SerializeOk("ack", msg.RequestId, paused: _ring.IsPaused);
@@ -387,6 +423,8 @@ internal sealed class DeskSpaceRuntime : IDisposable
             {
                 try { _db.SaveEpisode(ep); } catch { }
             }
+            if (Volatile.Read(ref _wipeEpoch) == epoch)
+                RecordTransitionEdge(scrubbedUrl, now);
         }
 
         if (p.TryGetProperty("reactivated", out var rEl) && (rEl.ValueKind is JsonValueKind.True or JsonValueKind.False))
@@ -412,12 +450,22 @@ internal sealed class DeskSpaceRuntime : IDisposable
         if (!p.TryGetProperty("tabs", out var tabsEl) || tabsEl.ValueKind != JsonValueKind.Array)
             return Array.Empty<object>();
 
+        var protectedDomains = new List<string>();
+        foreach (var rule in _iaStore.ActiveRules())
+        {
+            if (rule.Primitive == IaPrimitive.Partition && IsAutoDiscardFalse(rule.ValueJson))
+                protectedDomains.Add(rule.TargetKey.Trim().ToLowerInvariant().TrimStart('.'));
+        }
+
         var candidates = new List<TabCandidate>();
         foreach (var el in tabsEl.EnumerateArray())
         {
             if (el.ValueKind != JsonValueKind.Object) continue;
             var id = el.TryGetProperty("tab_id", out var idEl) && idEl.TryGetInt32(out var iv) ? iv : 0;
             var dom = el.TryGetProperty("domain", out var dEl) ? dEl.GetString() ?? "" : "";
+            var normDom = dom.Trim().ToLowerInvariant();
+            if (protectedDomains.Any(pd => normDom == pd || normDom.EndsWith("." + pd, StringComparison.Ordinal)))
+                continue;
             var ram = el.TryGetProperty("ram_mb", out var rm) && rm.TryGetDouble(out var rmd) ? rmd : 120.0;
             var idle = el.TryGetProperty("idle_min", out var im) && im.TryGetDouble(out var imd) ? imd : 15.0;
             var active = el.TryGetProperty("is_active", out var ac) && ac.ValueKind == JsonValueKind.True;
@@ -435,6 +483,18 @@ internal sealed class DeskSpaceRuntime : IDisposable
             .ToArray();
     }
 
+    private static bool IsAutoDiscardFalse(string json)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            return doc.RootElement.ValueKind == JsonValueKind.Object &&
+                   doc.RootElement.TryGetProperty("auto_discard", out var prop) &&
+                   prop.ValueKind == JsonValueKind.False;
+        }
+        catch { return false; }
+    }
+
     private object HandleProposalsGet(JsonElement? payload)
     {
         if (IsShadowMode) return Array.Empty<object>();
@@ -443,11 +503,45 @@ internal sealed class DeskSpaceRuntime : IDisposable
             : "";
         if (string.IsNullOrWhiteSpace(query)) return Array.Empty<object>();
         var day = (int)(DateTimeOffset.UtcNow.ToUnixTimeSeconds() / 86400);
-        return _retriever.Retrieve(_db, query, day, topK: 3, _iaStore)
+        var hits = _retriever.Retrieve(_db, query, day, topK: 3, _iaStore)
             .Where(h => h.CanonicalKey.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
                         h.CanonicalKey.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
-            .Select(h => new { label = h.Title, url = h.CanonicalKey })
             .ToArray();
+        if (hits.Length == 0) return Array.Empty<object>();
+        var confidence = Math.Clamp(hits[0].Score * 12.0, 0.0, 0.99);
+        if (!_initiativeGate.ShouldSurface(confidence, day))
+            return Array.Empty<object>();
+        return hits.Select(h => new { label = h.Title, url = h.CanonicalKey }).ToArray();
+    }
+
+    private void HandleProposalFeedback(JsonElement? payload)
+    {
+        if (payload is not { ValueKind: JsonValueKind.Object } p || _ring.IsPaused) return;
+        var query = p.TryGetProperty("query", out var qEl) ? qEl.GetString() ?? "" : "";
+        var url = p.TryGetProperty("url", out var uEl) ? uEl.GetString() ?? "" : "";
+        if (string.IsNullOrWhiteSpace(query) ||
+            (!url.StartsWith("http://", StringComparison.OrdinalIgnoreCase) &&
+             !url.StartsWith("https://", StringComparison.OrdinalIgnoreCase))) return;
+        var accepted = p.TryGetProperty("accepted", out var aEl) && aEl.ValueKind == JsonValueKind.True;
+        var epoch = Volatile.Read(ref _wipeEpoch);
+        var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        var day = (int)(now / 86400L);
+        var tokens = TaskRetriever.Tokenize(query);
+        if (tokens.Count > 0 && Volatile.Read(ref _wipeEpoch) == epoch)
+        {
+            _retriever.Ftrl.Update(TaskRetriever.BuildFeatures(tokens, url), accepted ? 1.0 : 0.0, day);
+            _initiativeGate.UpdateCoverage(miscovered: !accepted);
+            _initiativeGate.RecordObservation();
+            UpdateShadowStatusLabels();
+            try
+            {
+                _db.RecordFriction(new FrictionEvent(
+                    0, now, accepted ? FrictionKind.SuggestAccept : FrictionKind.SuggestDismiss,
+                    _db.TryGetEntityIdByKey(SecretScrubber.ScrubUrl(url)), null, null, null, null));
+            }
+            catch { }
+            SaveAllModelStates(epoch);
+        }
     }
 
     private void HandleSnapshotIngest(JsonElement? payload)

@@ -171,6 +171,7 @@ function renderProposals(rawProposals) {
         undoStack.push(structuredClone(layout));
         layout.tiles.push({ id: 't_' + Date.now(), page: currentPage, title: String(prop.label || 'Link').slice(0, 24), url: prop.url });
         await chrome.storage.local.set({ [LAYOUT_KEY]: layout });
+        chrome.runtime.sendMessage({ type: 'DS_PROPOSAL_FEEDBACK', query: prop.label || '', url: prop.url, accepted: true }, () => { void chrome.runtime?.lastError; });
         renderLayout();
         setStatus(`Added tile: ${prop.label}`);
       }

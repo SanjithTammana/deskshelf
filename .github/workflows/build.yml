@@ -38,7 +38,7 @@ jobs:
       - name: DeskSpace Unit, Fault-Injection & Installer Lifecycle Tests
         shell: pwsh
         run: |
-          dotnet test tests/DeskSpace.Tests/DeskSpace.Tests.csproj --logger "console;verbosity=normal"
+          dotnet test tests/DeskSpace.Tests/DeskSpace.Tests.csproj -c Release --logger "console;verbosity=normal"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: DeskShelf Core Self-Test

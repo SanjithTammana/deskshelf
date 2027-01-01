@@ -240,6 +240,21 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     return true;
   }
 
+  if (msg.type === 'DS_PROPOSAL_FEEDBACK') {
+    const query = String(msg.query || '').slice(0, 128);
+    const url = String(msg.url || '');
+    const accepted = msg.accepted === true;
+    if (isSafeHttpUrl(url)) {
+      sendBridgeMessage({
+        type: 'proposal_feedback',
+        request_id: 'pfb_' + Date.now(),
+        payload: { query, url, accepted }
+      }).catch(() => {});
+    }
+    sendResponse({ ok: true });
+    return false;
+  }
+
   if (msg.type === 'DS_WIPE_LOCAL') {
     (async () => {
       await chrome.storage.local.remove([IA_STORAGE_KEY, PROPOSALS_KEY]);

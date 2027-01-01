@@ -181,8 +181,10 @@ try {
     await cdp('Page.navigate', { url: blockedUrl });
     let redirectedHref = '';
     for (let i = 0; i < 20; i++) {
-      redirectedHref = String(await evalJs('location.href') || '');
-      if (redirectedHref.startsWith(`chrome-extension://${extId}/focus.html`)) break;
+      try {
+        redirectedHref = String(await evalJs('location.href') || '');
+        if (redirectedHref.startsWith(`chrome-extension://${extId}/focus.html`)) break;
+      } catch { /* Normal while tab is mid-navigation from tabs.onUpdated redirect. */ }
       await new Promise((r) => setTimeout(r, 100));
     }
     assert.ok(

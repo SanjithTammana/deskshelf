@@ -61,13 +61,41 @@ internal sealed class TaskRetriever
                 scored[h.EntityId] = new RetrievalHit(h.EntityId, h.Title, h.CanonicalKey, total, rrf, 0.0, ftrlScore);
         }
 
+        // 1-hop bi-temporal workflow_edges expansion from top 3 FTS seeds with active-day decay.
+        var seedIds = scored.Values.OrderByDescending(x => x.Bm25RankScore).Take(3).Select(x => x.EntityId).ToList();
+        var neighborBoosts = new Dictionary<long, double>();
+        foreach (var seedId in seedIds)
+        {
+            IReadOnlyList<(long DstId, double Weight, int LastActiveDay)> neighbors;
+            try { neighbors = db.GetActiveWorkflowNeighbors(seedId, 5); }
+            catch { continue; }
+            foreach (var n in neighbors)
+            {
+                if (!scored.ContainsKey(n.DstId)) continue;
+                var delta = Math.Max(0, activeDay - n.LastActiveDay);
+                var decayed = Math.Max(0.0, n.Weight) * Math.Pow(0.96, delta);
+                if (!neighborBoosts.TryGetValue(n.DstId, out var prev) || decayed > prev)
+                    neighborBoosts[n.DstId] = decayed;
+            }
+        }
+        if (neighborBoosts.Count > 0)
+        {
+            var maxBoost = Math.Max(1e-6, neighborBoosts.Values.Max());
+            foreach (var (eid, rawBoost) in neighborBoosts)
+            {
+                var cur = scored[eid];
+                var norm = rawBoost / maxBoost;
+                scored[eid] = cur with { Score = cur.Score + 0.03 * norm, EdgeBoost = norm };
+            }
+        }
+
         return scored.Values
             .OrderByDescending(x => x.Score)
             .Take(Math.Clamp(topK, 1, 50))
             .ToList();
     }
 
-    private static List<string> BuildFeatures(List<string> queryTokens, string canonicalKey)
+    internal static List<string> BuildFeatures(List<string> queryTokens, string canonicalKey)
     {
         var feats = new List<string>(queryTokens.Count + 1);
         foreach (var tok in queryTokens) feats.Add(tok + "::" + canonicalKey);
