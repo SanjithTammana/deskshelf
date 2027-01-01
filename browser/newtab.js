@@ -33,19 +33,58 @@ function setStatus(msg) {
   document.getElementById('status').textContent = msg;
 }
 
+function updateClock() {
+  const now = new Date();
+  const hh = String(now.getHours()).padStart(2, '0');
+  const mm = String(now.getMinutes()).padStart(2, '0');
+  document.getElementById('clock-time').textContent = `${hh}:${mm}`;
+  document.getElementById('clock-date').textContent = now.toLocaleDateString([], {
+    weekday: 'short',
+    month: 'short',
+    day: 'numeric'
+  });
+}
+
+function tileMonogram(title, url) {
+  const clean = String(title || '').replace(/[^a-zA-Z0-9\s]/g, '').trim();
+  if (clean.length >= 2) {
+    const parts = clean.split(/\s+/).filter(Boolean);
+    if (parts.length >= 2) return (parts[0][0] + parts[1][0]).toUpperCase();
+    return clean.slice(0, 2).toUpperCase();
+  }
+  if (clean.length === 1) return clean.toUpperCase();
+  try { return new URL(url).hostname.replace(/^www\./, '').slice(0, 2).toUpperCase(); }
+  catch { return '•'; }
+}
+
+function tileHost(url) {
+  try { return new URL(url).hostname.replace(/^www\./, ''); }
+  catch { return ''; }
+}
+
 function renderThemeDrawer() {
   const drawer = document.getElementById('theme-drawer');
   drawer.replaceChildren();
   for (const preset of PRESETS) {
     const btn = document.createElement('button');
-    btn.className = 'ds-btn';
+    btn.className = 'ds-btn preset-btn';
     btn.type = 'button';
-    btn.textContent = preset.name;
     btn.setAttribute('data-preset', preset.name);
+
+    const swatch = document.createElement('span');
+    swatch.className = 'preset-swatch';
+    swatch.style.setProperty('background', preset.surface);
+    swatch.style.setProperty('border-color', preset.accent);
+
+    const label = document.createElement('span');
+    label.textContent = preset.name;
+
+    btn.appendChild(swatch);
+    btn.appendChild(label);
     btn.addEventListener('click', async () => {
       applyThemeToDocument(preset);
       await chrome.storage.local.set({ [THEME_KEY]: preset });
-      setStatus(`Applied theme: ${preset.name}`);
+      setStatus(`Theme: ${preset.name}`);
     });
     drawer.appendChild(btn);
   }
@@ -68,10 +107,22 @@ function renderLayout() {
       const a = document.createElement('a');
       a.className = 'tile ds-card';
       a.href = tile.url;
+
+      const badge = document.createElement('span');
+      badge.className = 'tile-badge';
+      badge.textContent = tileMonogram(tile.title, tile.url);
+
       const label = document.createElement('span');
       label.className = 'tile-title';
-      label.textContent = String(tile.title || tile.url).slice(0, 32);
+      label.textContent = String(tile.title || tile.url).slice(0, 24);
+
+      const host = document.createElement('span');
+      host.className = 'tile-host';
+      host.textContent = tileHost(tile.url);
+
+      a.appendChild(badge);
       a.appendChild(label);
+      if (host.textContent) a.appendChild(host);
       page.appendChild(a);
     }
     pagesEl.appendChild(page);
@@ -104,7 +155,7 @@ function renderProposals(rawProposals) {
     const btn = document.createElement('button');
     btn.className = 'ds-btn';
     btn.type = 'button';
-    btn.textContent = String(prop.label || 'Suggestion').slice(0, 40);
+    btn.textContent = '+ ' + String(prop.label || 'Suggestion').slice(0, 32);
     btn.addEventListener('click', async () => {
       if (isSafeHttpUrl(prop.url)) {
         undoStack.push(structuredClone(layout));
@@ -134,14 +185,15 @@ document.getElementById('btn-themes').addEventListener('click', () => {
   const drawer = document.getElementById('theme-drawer');
   drawer.hidden = !drawer.hidden;
   document.getElementById('add-tile-form').hidden = true;
-  setStatus(drawer.hidden ? 'Theme picker closed.' : 'Select a DeskSpace theme preset.');
+  setStatus(drawer.hidden ? '' : 'Pick a theme preset');
 });
 
 document.getElementById('btn-add-tile').addEventListener('click', () => {
   const form = document.getElementById('add-tile-form');
   form.hidden = !form.hidden;
   document.getElementById('theme-drawer').hidden = true;
-  setStatus(form.hidden ? 'Add tile cancelled.' : 'Enter a title and https:// URL.');
+  setStatus(form.hidden ? '' : 'Add a shortcut tile');
+  if (!form.hidden) document.getElementById('input-tile-title').focus();
 });
 
 document.getElementById('add-tile-form').addEventListener('submit', async (e) => {
@@ -151,7 +203,7 @@ document.getElementById('add-tile-form').addEventListener('submit', async (e) =>
   const rawTitle = String(titleEl.value || '').trim();
   const rawUrl = String(urlEl.value || '').trim();
   if (!isSafeHttpUrl(rawUrl)) {
-    setStatus('Blocked unsafe URL — use http:// or https://');
+    setStatus('Use http:// or https://');
     return;
   }
   const safeHref = new URL(rawUrl).href;
@@ -167,9 +219,9 @@ document.getElementById('add-tile-form').addEventListener('submit', async (e) =>
 });
 
 document.getElementById('btn-sync').addEventListener('click', () => {
-  setStatus('Syncing theme…');
+  setStatus('Syncing…');
   chrome.runtime.sendMessage({ type: 'DS_BRIDGE_SYNC' }, (resp) => {
-    setStatus(resp?.ok ? 'Theme synced from desktop.' : 'Desktop app offline — using local theme.');
+    setStatus(resp?.ok ? 'Synced from desktop' : 'Desktop offline — local theme active');
   });
 });
 
@@ -182,7 +234,7 @@ document.getElementById('btn-undo').addEventListener('click', async () => {
   layout = undoStack.pop();
   await chrome.storage.local.set({ [LAYOUT_KEY]: layout });
   renderLayout();
-  setStatus('Undid last layout change.');
+  setStatus('Undid last change');
 });
 
 chrome.storage.onChanged.addListener((changes, area) => {
@@ -190,7 +242,24 @@ chrome.storage.onChanged.addListener((changes, area) => {
   if (changes[THEME_KEY]) applyThemeToDocument(changes[THEME_KEY].newValue);
 });
 
+let clockTimer = 0;
+function scheduleNextClockTick() {
+  clearTimeout(clockTimer);
+  if (document.hidden) return;
+  const msToNextMin = 60_000 - (Date.now() % 60_000) + 50;
+  clockTimer = setTimeout(() => {
+    updateClock();
+    scheduleNextClockTick();
+  }, msToNextMin);
+}
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) { updateClock(); scheduleNextClockTick(); }
+  else clearTimeout(clockTimer);
+});
+
 (async () => {
+  updateClock();
+  scheduleNextClockTick();
   renderThemeDrawer();
   const res = await chrome.storage.local.get([THEME_KEY, LAYOUT_KEY, 'ds_recent_proposals_v1']);
   applyThemeToDocument(res[THEME_KEY]);

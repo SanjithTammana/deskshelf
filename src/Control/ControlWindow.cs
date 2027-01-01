@@ -66,7 +66,7 @@ internal sealed class ControlWindow : Window
     private readonly ListBox _iaList;
     private readonly Button _pauseBtn;
     private readonly Button[] _navPills = new Button[4];
-    private readonly Button[] _primPills = new Button[4];
+    private readonly Button _primCycleBtn;
     private readonly Border _header;
     private readonly TabControl _tabs;
     private string _selectedPrimitive = IaPrimitive.Partition;
@@ -351,55 +351,41 @@ internal sealed class ControlWindow : Window
         sleepGrid.Children.Add(sleepCard);
         _tabs.Items.Add(new TabItem { Header = "SLEEP", Content = sleepGrid });
 
-        // ---- Tab 4: RULES (Maru IA overrides with 4-pill primitive selector — zero white ComboBox) ----
+        // ---- Tab 4: RULES (single-row composer with inline primitive cycle pill — no double-decker bar) ----
         var rulesGrid = new Grid();
-        rulesGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         rulesGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         rulesGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         rulesGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
-        var primGrid = new UniformGrid { Columns = 4, Rows = 1 };
-        for (var i = 0; i < 4; i++)
-        {
-            var idx = i;
-            var pill = BuildSegPill(PrimitiveLabels[i], () => SelectPrimitive(Primitives[idx]));
-            _primPills[i] = pill;
-            primGrid.Children.Add(pill);
-        }
-        var primTrack = new Border
-        {
-            BorderBrush = Look.Edge,
-            BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(12),
-            Padding = new Thickness(2),
-            Margin = new Thickness(0, 0, 0, 8),
-            Child = primGrid
-        };
-        Grid.SetRow(primTrack, 0);
-        rulesGrid.Children.Add(primTrack);
-
         var iaInputs = new Grid { Margin = new Thickness(0, 0, 0, 10) };
+        iaInputs.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(108) });
         iaInputs.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         iaInputs.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         iaInputs.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
+        _primCycleBtn = Look.Button("PARTITION ▾", CyclePrimitive, radius: 12);
+        _primCycleBtn.Padding = new Thickness(10, 7, 10, 7);
+        _primCycleBtn.Margin = new Thickness(0, 0, 6, 0);
+        Grid.SetColumn(_primCycleBtn, 0);
+        iaInputs.Children.Add(_primCycleBtn);
+
         _iaTargetBox = BuildMonoInput("target.example");
         var targetWrap = WrapInput(_iaTargetBox);
         targetWrap.Margin = new Thickness(0, 0, 6, 0);
-        Grid.SetColumn(targetWrap, 0);
+        Grid.SetColumn(targetWrap, 1);
         iaInputs.Children.Add(targetWrap);
 
         _iaValueBox = BuildMonoInput("{\"group\":\"dev\"}");
         var valueWrap = WrapInput(_iaValueBox);
         valueWrap.Margin = new Thickness(0, 0, 6, 0);
-        Grid.SetColumn(valueWrap, 1);
+        Grid.SetColumn(valueWrap, 2);
         iaInputs.Children.Add(valueWrap);
 
         var addRuleBtn = Look.Button("ADD", () => OnAddRuleClick(null, new RoutedEventArgs()), filled: true, radius: 12);
         addRuleBtn.Padding = new Thickness(14, 7, 14, 7);
-        Grid.SetColumn(addRuleBtn, 2);
+        Grid.SetColumn(addRuleBtn, 3);
         iaInputs.Children.Add(addRuleBtn);
-        Grid.SetRow(iaInputs, 1);
+        Grid.SetRow(iaInputs, 0);
         rulesGrid.Children.Add(iaInputs);
 
         _iaList = new ListBox
@@ -412,14 +398,14 @@ internal sealed class ControlWindow : Window
         };
         _iaList.Resources[typeof(ScrollBar)] = scrollStyle;
         var iaCard = new Border { BorderBrush = Look.Edge, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(14), Padding = new Thickness(4), Child = _iaList };
-        Grid.SetRow(iaCard, 2);
+        Grid.SetRow(iaCard, 1);
         rulesGrid.Children.Add(iaCard);
 
         var delRuleBtn = Look.Button("DELETE SELECTED", () => OnDeleteRuleClick(null, new RoutedEventArgs()), radius: 12);
         delRuleBtn.HorizontalAlignment = HorizontalAlignment.Right;
         delRuleBtn.Padding = new Thickness(12, 6, 12, 6);
         delRuleBtn.Margin = new Thickness(0, 10, 0, 0);
-        Grid.SetRow(delRuleBtn, 3);
+        Grid.SetRow(delRuleBtn, 2);
         rulesGrid.Children.Add(delRuleBtn);
         _tabs.Items.Add(new TabItem { Header = "RULES", Content = rulesGrid });
 
@@ -474,6 +460,13 @@ internal sealed class ControlWindow : Window
     internal void SelectFirstDiscardDomain() { if (_discardList.Items.Count > 0) _discardList.SelectedIndex = 0; }
     internal void ForceRefresh() => RefreshNow();
 
+    private void CyclePrimitive()
+    {
+        var idx = Array.IndexOf(Primitives, _selectedPrimitive);
+        var next = (idx + 1) % Primitives.Length;
+        SelectPrimitive(Primitives[next]);
+    }
+
     private void SelectPrimitive(string primitive)
     {
         _selectedPrimitive = primitive;
@@ -493,12 +486,9 @@ internal sealed class ControlWindow : Window
 
     private void UpdatePrimitivePillStyles()
     {
-        for (var i = 0; i < _primPills.Length; i++)
-        {
-            var active = string.Equals(Primitives[i], _selectedPrimitive, StringComparison.Ordinal);
-            _primPills[i].Background = active ? Look.Ink : Brushes.Transparent;
-            _primPills[i].Content = Look.Text(PrimitiveLabels[i], 9, active ? Look.OnInk : Look.Dim);
-        }
+        var idx = Array.IndexOf(Primitives, _selectedPrimitive);
+        var label = idx >= 0 ? PrimitiveLabels[idx] : PrimitiveLabels[0];
+        _primCycleBtn.Content = Look.Text(label + " ▾", 9.5, Look.Ink);
     }
 
     private void OnHeaderDrag(object? sender, MouseButtonEventArgs e)
