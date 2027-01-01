@@ -13,7 +13,7 @@ namespace DeskShelf;
 /// </summary>
 internal sealed class RunningIcons
 {
-    private const string Prefix = "DeskShelf.Icon.";
+    private const string Prefix = "DeskSpace.Icon.";
 
     private sealed record Done(string Source, string Key, string Relaunch, string Name, string Icon);
 
@@ -92,7 +92,7 @@ internal sealed class RunningIcons
             (HashSet<string> Files, bool Explorer, string Text, List<string> Ours)? pins = null;
             foreach (var h in AppWindows())
             {
-                if (_refused.Contains(h) || (_left.TryGetValue(h, out var again) && Environment.TickCount64 < again)) continue;
+                if (!IsWindow(h) || _refused.Contains(h) || (_left.TryGetValue(h, out var again) && Environment.TickCount64 < again)) continue;
                 try
                 {
                     var current = WindowProperty(h, AppModelId);
@@ -141,9 +141,17 @@ internal sealed class RunningIcons
                     _done[h] = new Done(source, key!, relaunch!, name!, icon);
                     Apply(h, ButtonId(key!, look, (pins ??= Pinned()).Ours), relaunch!, name!, icon);
                 }
+                catch (COMException e) when (e.HResult == unchecked((int)0x80070578))
+                {
+                    // Transient closed window (ERROR_INVALID_WINDOW_HANDLE) — ignore silently.
+                }
+                catch (UnauthorizedAccessException)
+                {
+                    _refused.Add(h); // Elevated window (e.g. Task Manager / UAC) — expected, do not spam logs.
+                }
                 catch (Exception e)
                 {
-                    _refused.Add(h); // elevated apps, for one, do not allow it
+                    _refused.Add(h);
                     Log.Write($"running icons: {ClassOf(h)}: {e.GetType().Name} {e.HResult:X8}");
                 }
             }

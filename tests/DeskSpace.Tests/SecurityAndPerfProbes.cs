@@ -240,7 +240,7 @@ public sealed class SecurityAndPerfProbes
             return;
         }
 
-        // Verify NativeMessagingInstaller resolves DeskSpaceHost.exe over DeskShelf.exe.
+        // Verify NativeMessagingInstaller resolves DeskSpaceHost.exe over DeskSpace.exe.
         Assert.Equal(Path.GetFullPath(hostExe), NativeMessagingInstaller.ResolvePreferredHostExe(distDir));
 
         var times = new List<double>();
@@ -265,7 +265,11 @@ public sealed class SecurityAndPerfProbes
             var body = new byte[len];
             proc.StandardOutput.BaseStream.ReadExactly(body);
             var json = Encoding.UTF8.GetString(body);
-            Assert.Contains("deskspace_offline", json);
+            // Offline when no desktop server is running; server_verification_failed when a live installed
+            // instance holds the pipe (proving canonical-path verification rejects mismatched servers).
+            var isOffline = json.Contains("deskspace_offline", StringComparison.Ordinal);
+            var isMismatch = json.Contains("server_verification_failed", StringComparison.Ordinal);
+            Assert.True(isOffline || isMismatch, $"Unexpected DeskSpaceHost reply: {json}");
 
             var deadline = Stopwatch.GetTimestamp() + Stopwatch.Frequency * 5;
             while (!proc.HasExited && Stopwatch.GetTimestamp() < deadline)
@@ -279,7 +283,7 @@ public sealed class SecurityAndPerfProbes
                 Assert.Fail("DeskSpaceHost.exe did not exit within 5 s after EOF.");
             }
             sw.Stop();
-            Assert.Equal(0, proc.ExitCode);
+            Assert.Equal(isOffline ? 0 : 1, proc.ExitCode);
             try { peakBytes = Math.Max(peakBytes, proc.PeakWorkingSet64); } catch { }
             times.Add(sw.Elapsed.TotalMilliseconds);
         }

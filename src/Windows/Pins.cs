@@ -17,15 +17,16 @@ public sealed record PinTarget(string Key, string Name, List<string> Apps, strin
         t.Name.Length == 0 ? "Apps group" : t.Name.EndsWith("group", StringComparison.OrdinalIgnoreCase) ? t.Name : t.Name + " group",
         t.Apps, $"--group {t.Id}");
     public static PinTarget App(string path) => new("a" + Match.Hash(path.ToLowerInvariant()),
-        (Board.Stem(path) is { Length: > 0 } stem ? stem : path) + " (DeskShelf)", new List<string> { path }, "--open " + Pins.Quote(path));
+        (Board.Stem(path) is { Length: > 0 } stem ? stem : path) + " (DeskSpace)", new List<string> { path }, "--open " + Pins.Quote(path));
 }
 
 internal static class Pins
 {
     private static string Exe => Environment.ProcessPath!;
 
-    // The identities our shortcuts carry; by them DeskShelf knows which ones it made.
-    public const string HomeId = "DeskShelf.Home", GroupIdPrefix = "DeskShelf.Group.";
+    // The identities our shortcuts carry; by them DeskSpace knows which ones it made (including legacy DeskShelf pins).
+    public const string HomeId = "DeskSpace.Home", GroupIdPrefix = "DeskSpace.Group.";
+    public const string LegacyHomeId = "DeskShelf.Home", LegacyGroupIdPrefix = "DeskShelf.Group.";
 
     // Quoted the way Windows splits a command line: backslashes before the closing quote are doubled.
     internal static string Quote(string path) => "\"" + path + new string('\\', path.Length - path.TrimEnd('\\').Length) + "\"";
@@ -77,15 +78,18 @@ internal static class Pins
 
     // Windows only treats a shortcut as a pinnable app once it is in the Start menu.
     public static string StartFolder =>
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), "DeskSpace");
+
+    public static string LegacyStartFolder =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), "DeskShelf");
 
-    // So the person can find DeskShelf again: opening it from Start goes into edit mode.
+    // So the person can find DeskSpace again: opening it from Start goes into edit mode.
     public static void AddHome()
     {
         if (!Installer.IsThisTheCopyToKeep) return;
         Directory.CreateDirectory(StartFolder);
         // A copy that was never installed must not ask to be, each time it is opened from Start.
-        WriteLink(Path.Combine(StartFolder, "DeskShelf.lnk"), Exe, Installer.IsInstalledCopy ? "" : "--portable", null, HomeId);
+        WriteLink(Path.Combine(StartFolder, "DeskSpace.lnk"), Exe, Installer.IsInstalledCopy ? "" : "--portable", null, HomeId);
     }
 
     public static string AumId(string key) => GroupIdPrefix + key;
@@ -150,17 +154,34 @@ internal static class Pins
     }
 
     private static string StartupLink =>
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Startup), "DeskSpace.lnk");
+
+    internal static string LegacyStartupLink =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Startup), "DeskShelf.lnk");
 
-    /// <summary>Start with Windows. Once DeskShelf is installed, only the installed copy may claim this.</summary>
+    /// <summary>Start with Windows. Once DeskSpace is installed, only the installed copy may claim this.</summary>
     public static void SetStartup(bool on)
     {
-        if (!on) File.Delete(StartupLink);
+        if (!on)
+        {
+            if (File.Exists(StartupLink)) File.Delete(StartupLink);
+            if (File.Exists(LegacyStartupLink)) File.Delete(LegacyStartupLink);
+        }
         else if (Installer.IsThisTheCopyToKeep) WriteStartup(Exe);
     }
 
-    public static void WriteStartup(string program) => WriteLink(StartupLink, program, "--startup", null, HomeId);
+    public static void WriteStartup(string program)
+    {
+        if (File.Exists(LegacyStartupLink))
+        {
+            try { File.Delete(LegacyStartupLink); } catch { }
+        }
+        WriteLink(StartupLink, program, "--startup", null, HomeId);
+    }
 
     /// <summary>The program this account starts with, wherever an earlier version was run from.</summary>
-    public static string? StartupTarget() => File.Exists(StartupLink) ? ReadLink(StartupLink).Target : null;
+    public static string? StartupTarget() =>
+        File.Exists(StartupLink) ? ReadLink(StartupLink).Target
+        : File.Exists(LegacyStartupLink) ? ReadLink(LegacyStartupLink).Target
+        : null;
 }

@@ -287,7 +287,7 @@ internal static class AppTests
         await Builder(check, window, editor, output);
         window.Retire();
         (AppProbe.Windows, AppProbe.Recent) = (fakeWindows, fakeRecent);
-        var log = Path.Combine(Paths.Data, "deskshelf.log");
+        var log = Path.Combine(Paths.Data, "deskspace.log");
         int Failures() => File.Exists(log) ? File.ReadAllText(log).Split("recent items:").Length : 1;
         var failures = Failures();
         var real = AppProbe.Aside(() => FakeApps.RealRecent("Microsoft.Windows.Explorer", 5)).GetAwaiter().GetResult();

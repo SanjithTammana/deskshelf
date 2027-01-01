@@ -11,7 +11,7 @@ internal static class Log
         lock (Gate)
             try
             {
-                var file = Path.Combine(Paths.Data, "deskshelf.log");
+                var file = Path.Combine(Paths.Data, "deskspace.log");
                 if (new FileInfo(file) is { Exists: true, Length: > 500_000 }) File.Move(file, file + ".old", true);
                 string safeLine;
                 try { safeLine = Context.SecretScrubber.ScrubText(line); }

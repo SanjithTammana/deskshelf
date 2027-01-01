@@ -1,7 +1,7 @@
 namespace DeskShelf;
 
 /// <summary>
-/// Where things live. The layout and everything DeskShelf makes are kept apart from the program, so
+/// Where things live. The layout and everything DeskSpace makes are kept apart from the program, so
 /// replacing the program with a newer one leaves them alone.
 /// </summary>
 internal static class Paths
@@ -13,8 +13,13 @@ internal static class Paths
     {
         get
         {
-            if (_data is null) Use(Environment.GetEnvironmentVariable("DESKSHELF_DATA") is { Length: > 0 } other
-                ? other : Path.Combine(Local, "DeskShelf"));
+            if (_data is null)
+            {
+                var env = Environment.GetEnvironmentVariable("DESKSPACE_DATA") is { Length: > 0 } ds
+                    ? ds
+                    : Environment.GetEnvironmentVariable("DESKSHELF_DATA");
+                Use(env is { Length: > 0 } other ? other : Path.Combine(Local, "DeskSpace"));
+            }
             return _data!;
         }
     }
@@ -24,9 +29,13 @@ internal static class Paths
     public static string State => Path.Combine(Data, "board.json");
 
     /// <summary>Where <c>--install</c> puts the program.</summary>
-    public static string InstallFolder => Path.Combine(Local, "Programs", "DeskShelf");
+    public static string InstallFolder => Path.Combine(Local, "Programs", "DeskSpace");
 
-    public static string InstalledExe => Path.Combine(InstallFolder, "DeskShelf.exe");
+    public static string InstalledExe => Path.Combine(InstallFolder, "DeskSpace.exe");
+
+    /// <summary>Legacy DeskShelf v1/v2 locations used only for non-destructive migration &amp; cleanup.</summary>
+    public static string LegacyData => Path.Combine(Local, "DeskShelf");
+    public static string LegacyInstallFolder => Path.Combine(Local, "Programs", "DeskShelf");
 
     private static string Local => Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
 }

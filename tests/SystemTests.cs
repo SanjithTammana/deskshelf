@@ -31,7 +31,7 @@ internal static class SystemTests
     private static void Files(Action<bool, string> check, string root)
     {
         var from = Path.Combine(root, "new.exe");
-        var to = Path.Combine(root, "installed", "DeskShelf.exe");
+        var to = Path.Combine(root, "installed", "DeskSpace.exe");
         File.WriteAllText(from, "two");
         Directory.CreateDirectory(Path.GetDirectoryName(to)!);
         File.WriteAllText(to, "one");
@@ -50,7 +50,7 @@ internal static class SystemTests
         {
             var folder = Path.Combine(root, name);
             Directory.CreateDirectory(folder);
-            var program = Path.Combine(folder, "DeskShelf.exe");
+            var program = Path.Combine(folder, "DeskSpace.exe");
             File.WriteAllText(program, "program");
             var kept = Path.Combine(folder, "my notes.txt");
             if (extra) File.WriteAllText(kept, "mine");
@@ -65,7 +65,7 @@ internal static class SystemTests
     // While an install or removal holds the lock, the helper must wait its turn.
     private static void Turns(Action<bool, string> check, string root)
     {
-        var program = Path.Combine(root, "locked", "DeskShelf.exe");
+        var program = Path.Combine(root, "locked", "DeskSpace.exe");
         Directory.CreateDirectory(Path.GetDirectoryName(program)!);
         File.WriteAllText(program, "program");
         var name = "DeskShelf.test." + Guid.NewGuid().ToString("N");
@@ -116,7 +116,7 @@ internal static class SystemTests
         {
             Match.TaskbarFolder = pins;
             var other = Path.Combine(pins, "Someone else.lnk");
-            Native.WriteLink(other, Path.Combine(root, "DeskShelf.exe"), "--group x", null, "Vendor.App");
+            Native.WriteLink(other, Path.Combine(root, "DeskSpace.exe"), "--group x", null, "Vendor.App");
             var ours = Path.Combine(pins, "Renamed download.lnk");
             Native.WriteLink(ours, Path.Combine(root, "DeskShelf-1.0.0-win-x64.exe"), "--group y", null, Pins.AumId("y"));
             var found = Installer.OurShortcuts().Where(l => l.StartsWith(pins)).ToList();

@@ -14,6 +14,7 @@ internal sealed class DesktopLevel
 {
     private readonly IntPtr _hwnd;
     private readonly SubclassProc _proc;
+    private readonly uint _taskbarCreatedMsg;
     private DispatcherTimer? _timer;
     private bool _raised;
     private bool _moving;
@@ -22,6 +23,7 @@ internal sealed class DesktopLevel
     {
         _hwnd = hwnd;
         _proc = WndProc;
+        _taskbarCreatedMsg = RegisterWindowMessage("TaskbarCreated");
     }
 
     public void Start(Dispatcher dispatcher)
@@ -49,6 +51,7 @@ internal sealed class DesktopLevel
 
     private void Check()
     {
+        if (!IsWindowVisible(_hwnd)) return;
         var foreground = GetForegroundWindow();
         // Only ever over the desktop: whatever the window order says, an app in use is never covered.
         if (!_raised && Environment.TickCount64 > _quietUntil && OnDesktop(foreground) && DesktopIsAbove())
@@ -72,11 +75,15 @@ internal sealed class DesktopLevel
         RemoveWindowSubclass(_hwnd, _proc, 1);
     }
 
-    // Other tiles and our own menus must not count as "another app came forward".
+    // Other boards and our own menus count as ours; ControlWindow must NOT keep DeskSpace raised over it.
     private static bool IsOurs(IntPtr h)
     {
         GetWindowThreadProcessId(h, out var process);
-        return process == (uint)Environment.ProcessId;
+        if (process != (uint)Environment.ProcessId) return false;
+        if (Control.ControlWindow.ActiveInstance is { } ctrl &&
+            new System.Windows.Interop.WindowInteropHelper(ctrl).Handle == h)
+            return false;
+        return true;
     }
 
     private void Move(IntPtr after)
@@ -89,6 +96,11 @@ internal sealed class DesktopLevel
     // A click would normally lift the panel over other apps, so pin it to the bottom.
     private IntPtr WndProc(IntPtr h, uint msg, IntPtr w, IntPtr l, IntPtr id, IntPtr data)
     {
+        if (_taskbarCreatedMsg != 0 && msg == _taskbarCreatedMsg)
+        {
+            _raised = false;
+            Move(HWND_BOTTOM);
+        }
         if (msg == WM_WINDOWPOSCHANGING && !_moving && !_raised)
         {
             var pos = Marshal.PtrToStructure<WINDOWPOS>(l);
@@ -150,4 +162,5 @@ internal sealed class DesktopLevel
     [DllImport("comctl32.dll")] private static extern bool RemoveWindowSubclass(IntPtr h, SubclassProc p, IntPtr id);
     [DllImport("comctl32.dll")] private static extern IntPtr DefSubclassProc(IntPtr h, uint msg, IntPtr w, IntPtr l);
     [DllImport("user32.dll")] private static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint flags);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern uint RegisterWindowMessage(string lpString);
 }

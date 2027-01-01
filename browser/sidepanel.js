@@ -49,6 +49,13 @@ document.getElementById('btn-focus').addEventListener('click', () => {
   document.getElementById('output').textContent = 'Opened Focus Shield.';
 });
 
+document.getElementById('btn-control').addEventListener('click', () => {
+  const out = document.getElementById('output');
+  chrome.runtime.sendMessage({ type: 'DS_OPEN_CONTROL' }, (resp) => {
+    out.textContent = (!chrome.runtime?.lastError && resp?.ok) ? 'Opened DeskSpace Control.' : 'Desktop offline — start DeskSpace first.';
+  });
+});
+
 document.getElementById('btn-newtab').addEventListener('click', () => {
   chrome.tabs.create({ url: chrome.runtime.getURL('newtab.html') });
   document.getElementById('output').textContent = 'Opened DeskSpace New Tab.';

@@ -519,6 +519,17 @@ internal sealed class ControlWindow : Window
         UpdateNavPillStyles();
         UpdatePrimitivePillStyles();
         RebuildCollectorRows();
+        var itemStyle = BuildItemStyle();
+        var scrollStyle = Look.ScrollStyle();
+        _feedList.ItemContainerStyle = itemStyle;
+        _discardList.ItemContainerStyle = itemStyle;
+        _iaList.ItemContainerStyle = itemStyle;
+        _feedList.ItemTemplate = BuildFeedTemplate();
+        _discardList.ItemTemplate = BuildDiscardTemplate();
+        _iaList.ItemTemplate = BuildIaTemplate();
+        _feedList.Resources[typeof(System.Windows.Controls.Primitives.ScrollBar)] = scrollStyle;
+        _discardList.Resources[typeof(System.Windows.Controls.Primitives.ScrollBar)] = scrollStyle;
+        _iaList.Resources[typeof(System.Windows.Controls.Primitives.ScrollBar)] = scrollStyle;
     }
 
     private void RebuildCollectorRows()
@@ -601,7 +612,7 @@ internal sealed class ControlWindow : Window
         var confirmed = ConfirmWipe is not null
             ? ConfirmWipe("Wipe All Tracked Data")
             : MessageBox.Show(
-                "Permanently shred all locally tracked entities, snapshots, episodes, and keys?\n\nYour DeskShelf/DeskSpace layout and themes are kept.",
+                "Permanently shred all locally tracked entities, snapshots, episodes, and keys?\n\nYour DeskSpace layout and themes are kept.",
                 "Wipe All Tracked Data",
                 MessageBoxButton.YesNo,
                 MessageBoxImage.Warning) == MessageBoxResult.Yes;

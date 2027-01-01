@@ -126,7 +126,7 @@ internal sealed class FocusShieldPolicy
         {
             var dto = System.Text.Json.JsonSerializer.Deserialize<FocusStateDto>(blob);
             var now = _timeProvider.GetUtcNow().ToUnixTimeSeconds();
-            if (dto is null || dto.Version != StateVersion || dto.Rules is null || dto.Rules.Length > 50 || dto.ReboundAtUnixSec < 0 || dto.ReboundAtUnixSec > now + 7200)
+            if (dto is null || dto.Version != StateVersion || dto.Rules is null || dto.Rules.Length > 50 || dto.ReboundAtUnixSec < 0 || dto.ReboundAtUnixSec > now + 7200 + 300)
                 return false;
             lock (_gate)
             {

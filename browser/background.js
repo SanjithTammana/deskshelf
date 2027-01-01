@@ -96,10 +96,22 @@ async function performFullSync({ bypassCooldown = false } = {}) {
       if (!cur || !Array.isArray(cur.blocklist) || cur.blocklist.length === 0) {
         const cleanList = Array.from(new Set(p.focus.rules.map((r) => sanitizeDomain(r.domain)).filter(Boolean))).slice(0, 50);
         if (cleanList.length > 0) {
-          const nextFocus = { active: true, rebound_at: (Number(p.focus.rebound_at) || 0) * 1000, blocklist: cleanList };
+          const reboundAt = (Number(p.focus.rebound_at) || 0) * 1000;
+          const nextFocus = { active: true, rebound_at: reboundAt, blocklist: cleanList };
           await chrome.storage.local.set({ [FOCUS_KEY]: nextFocus });
+          if (reboundAt > Date.now() && chrome.alarms?.create) {
+            await chrome.alarms.create('ds_focus_rebound', { when: reboundAt });
+          }
         }
       }
+    }
+    if (Array.isArray(p.ia_rules) && p.ia_rules.length > 0) {
+      const res = await chrome.storage.local.get([IA_STORAGE_KEY]);
+      let merged = res[IA_STORAGE_KEY];
+      for (const rule of p.ia_rules) {
+        merged = mergeIaRule(merged, rule);
+      }
+      await chrome.storage.local.set({ [IA_STORAGE_KEY]: merged });
     }
   }
   return resp;
@@ -325,7 +337,6 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       const cur = res[FOCUS_KEY] || { active: true, rebound_at: 0 };
       const next = { ...cur, active: true, blocklist: cleanList };
       await chrome.storage.local.set({ [FOCUS_KEY]: next });
-      await enqueueDnrSync(next);
       sendBridgeMessage({ type: 'focus_set', request_id: 'fs_' + Date.now(), payload: { blocklist: cleanList } }).catch(() => {});
       sendResponse({ ok: true, blocklist: cleanList });
     })();
@@ -340,7 +351,6 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       const reboundAt = Date.now() + minutes * 60_000;
       const next = { ...cur, rebound_at: reboundAt };
       await chrome.storage.local.set({ [FOCUS_KEY]: next });
-      await enqueueDnrSync(next);
       await chrome.alarms.create('ds_focus_rebound', { when: reboundAt });
       sendBridgeMessage({ type: 'focus_pause', request_id: 'fp_' + Date.now(), payload: { minutes } }).catch(() => {});
       sendResponse({ ok: true, rebound_at: reboundAt });

@@ -15,7 +15,7 @@ import { fileURLToPath } from 'node:url';
  */
 const dir = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(dir, '..');
-const deskShelfExe = path.join(repoRoot, 'dist', 'win-arm64', 'DeskShelf.exe');
+const deskShelfExe = path.join(repoRoot, 'dist', 'win-arm64', 'DeskSpace.exe');
 const hostExe = path.join(repoRoot, 'dist', 'win-arm64', 'DeskSpaceHost.exe');
 const manifestPath = path.join(dir, 'manifest.json');
 
@@ -96,7 +96,7 @@ try {
     if (fs.existsSync(readyFile + '.err')) throw new Error('E2E server error: ' + fs.readFileSync(readyFile + '.err', 'utf8'));
     await new Promise((r) => setTimeout(r, 150));
   }
-  assert.ok(ready, 'DeskShelf.exe --deskspace-e2e-server did not signal ready in time');
+  assert.ok(ready, 'DeskSpace.exe --deskspace-e2e-server did not signal ready in time');
 
   // 3. Launch real Brave with unpacked extension (NO mocked window.chrome!)
   const dbgPort = 19950 + Math.floor(Math.random() * 200);
@@ -211,7 +211,7 @@ try {
     assert.equal(safeCheck.userinfoSpoof, '');
     assert.equal(safeCheck.jsScheme, '');
     assert.equal(safeCheck.validSub, 'https://old.reddit.com/r/netsec?a=1&b=2+3');
-    console.log(`LIVE_E2E_OK: real 3-process Brave(${extId}) <-> DeskSpaceHost.exe <-> DeskShelf.exe synced accent=${syncedAccent}, DNR #target= preserved &/+, P-RT-4 suite passed`);
+    console.log(`LIVE_E2E_OK: real 3-process Brave(${extId}) <-> DeskSpaceHost.exe <-> DeskSpace.exe synced accent=${syncedAccent}, DNR #target= preserved &/+, P-RT-4 suite passed`);
   }
 
   ws.close();

@@ -12,8 +12,9 @@ namespace DeskShelf;
 /// </summary>
 internal static class Installer
 {
-    private const string Listed = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\DeskShelf";
-    private const string Setup = "DeskShelf.setup"; // held while installing or removing
+    private const string Listed = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\DeskSpace";
+    private const string LegacyListed = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\DeskShelf";
+    private const string Setup = "DeskSpace.setup"; // held while installing or removing
 
     public static string Version => typeof(Installer).Assembly.GetName().Version?.ToString(3) ?? "0.0.0";
 
@@ -25,7 +26,7 @@ internal static class Installer
     public static bool IsThisTheCopyToKeep => IsInstalledCopy || !IsInstalled;
 
     // A published build is one file; a plain "dotnet build" leaves the program spread over a folder.
-    private static bool IsOneFile => !File.Exists(Path.Combine(AppContext.BaseDirectory, "DeskShelf.dll"));
+    private static bool IsOneFile => !File.Exists(Path.Combine(AppContext.BaseDirectory, "DeskSpace.dll"));
 
     private static bool Same(string? a, string b) =>
         a is not null && string.Equals(Path.GetFullPath(a).TrimEnd('\\'), Path.GetFullPath(b).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase);
@@ -35,9 +36,9 @@ internal static class Installer
     {
         if (IsInstalledCopy || !IsOneFile) return false;
         var question = IsInstalled
-            ? "Update the installed DeskShelf to this version? Your layout and themes are kept.\n\nYes: update and start it.\nNo: just run this copy once."
-            : "Install DeskShelf for your account? No administrator rights are needed.\n\nYes: install and start it.\nNo: just run it this time.";
-        switch (MessageBox.Show(question, "DeskShelf " + Version, MessageBoxButton.YesNoCancel, MessageBoxImage.Question))
+            ? "Update the installed DeskSpace to this version? Your layout and themes are kept.\n\nYes: update and start it.\nNo: just run this copy once."
+            : "Install DeskSpace for your account? No administrator rights are needed.\n\nYes: install and start it.\nNo: just run it this time.";
+        switch (MessageBox.Show(question, "DeskSpace " + Version, MessageBoxButton.YesNoCancel, MessageBoxImage.Question))
         {
             case MessageBoxResult.Yes: Install(); return true;
             case MessageBoxResult.No: return false;
@@ -51,22 +52,23 @@ internal static class Installer
         if (only is null) return;
         try
         {
+            var srcDir = Path.GetDirectoryName(Path.GetFullPath(Environment.ProcessPath!))!;
             if (!IsInstalledCopy)
             {
                 if (!IsOneFile) { Warn("This is a development build. Make a single file first:\ndotnet publish -c Release -o dist"); return; }
-                if (!StopRunning(out var running)) { Warn("DeskShelf is still running and did not close. Close it and try again."); return; }
+                if (!StopRunning(out var running)) { Warn("DeskSpace is still running and did not close. Close it and try again."); return; }
                 // Held over the swap, so a click on a pinned group cannot start the old program meanwhile.
                 using (var alone = new Mutex(true, Program.Single, out var first))
                 {
-                    if (!first) { Warn("DeskShelf started again while being updated. Try once more."); return; }
+                    if (!first) { Warn("DeskSpace started again while being updated. Try once more."); return; }
                     Replace(Environment.ProcessPath!, Paths.InstalledExe);
-                    var srcDir = Path.GetDirectoryName(Path.GetFullPath(Environment.ProcessPath!))!;
-                    InstallBridgeFiles(srcDir, Paths.InstallFolder, Paths.Data, hkcuOverride: null);
                     Migrate(running);
                 }
             }
+            InstallBridgeFiles(srcDir, Paths.InstallFolder, Paths.Data, hkcuOverride: null);
             Directory.CreateDirectory(Pins.StartFolder);
-            WriteLink(Path.Combine(Pins.StartFolder, "DeskShelf.lnk"), Paths.InstalledExe, "", null, Pins.HomeId);
+            WriteLink(Path.Combine(Pins.StartFolder, "DeskSpace.lnk"), Paths.InstalledExe, "", null, Pins.HomeId);
+            CleanupLegacyDeskShelf();
             // Starts with Windows from the first day, unless the person has turned that off.
             if (Board.Load(Paths.State)?.Match.Startup ?? true) Pins.WriteStartup(Paths.InstalledExe);
             Register();
@@ -75,11 +77,72 @@ internal static class Installer
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or Win32Exception or System.Runtime.InteropServices.COMException)
         {
             Log.Write($"install: {e.GetType().Name} {e.HResult:X8}");
-            Warn($"DeskShelf could not be installed.\n\n{e.Message}");
+            Warn($"DeskSpace could not be installed.\n\n{e.Message}");
         }
     }
 
-    private static void Warn(string text) => MessageBox.Show(text, "DeskShelf", MessageBoxButton.OK, MessageBoxImage.Warning);
+    private static void CleanupLegacyDeskShelf()
+    {
+        try
+        {
+            if (File.Exists(Pins.LegacyStartupLink)) File.Delete(Pins.LegacyStartupLink);
+        }
+        catch { }
+        try
+        {
+            Registry.CurrentUser.DeleteSubKeyTree(LegacyListed, throwOnMissingSubKey: false);
+        }
+        catch { }
+        try
+        {
+            if (Directory.Exists(Pins.LegacyStartFolder))
+            {
+                foreach (var link in Directory.GetFiles(Pins.LegacyStartFolder, "*.lnk"))
+                {
+                    var id = LinkAppId(link);
+                    var (target, args, _) = ReadLink(link);
+                    if (id == Pins.LegacyHomeId || id == Pins.HomeId)
+                    {
+                        File.Delete(link);
+                    }
+                    else if (id is not null && id.StartsWith(Pins.LegacyGroupIdPrefix, StringComparison.Ordinal))
+                    {
+                        var dst = Path.Combine(Pins.StartFolder, Path.GetFileName(link));
+                        if (!File.Exists(dst))
+                        {
+                            File.Copy(link, dst, false);
+                            EditLink(dst, target: Paths.InstalledExe);
+                        }
+                        File.Delete(link);
+                    }
+                    else if (target.EndsWith("DeskShelf.exe", StringComparison.OrdinalIgnoreCase) && string.IsNullOrEmpty(args))
+                    {
+                        File.Delete(link);
+                    }
+                }
+                if (!Directory.EnumerateFileSystemEntries(Pins.LegacyStartFolder).Any())
+                    Directory.Delete(Pins.LegacyStartFolder);
+            }
+        }
+        catch (Exception e) { Log.Write($"cleanup legacy start menu: {e.GetType().Name}"); }
+        try
+        {
+            var oldDir = Paths.LegacyInstallFolder;
+            if (Directory.Exists(oldDir))
+            {
+                foreach (var name in new[] { "DeskShelf.exe", "DeskShelf.exe.new", "DeskSpaceHost.exe", "DeskSpaceHost.exe.new" })
+                {
+                    var f = Path.Combine(oldDir, name);
+                    if (File.Exists(f)) File.Delete(f);
+                }
+                if (!Directory.EnumerateFileSystemEntries(oldDir).Any())
+                    Directory.Delete(oldDir);
+            }
+        }
+        catch (Exception e) { Log.Write($"cleanup legacy install dir: {e.GetType().Name}"); }
+    }
+
+    private static void Warn(string text) => MessageBox.Show(text, "DeskSpace", MessageBoxButton.OK, MessageBoxImage.Warning);
 
     // Two installers at once would write the same file.
     private static Mutex? OneAtATime()
@@ -87,7 +150,7 @@ internal static class Installer
         var only = new Mutex(true, Setup, out var first);
         if (first) return only;
         only.Dispose();
-        Warn("DeskShelf is already being installed or removed.");
+        Warn("DeskSpace is already being installed or removed.");
         return null;
     }
 
@@ -103,23 +166,34 @@ internal static class Installer
                 try { File.Move(fresh, to, true); return; }
                 catch (Exception e) when (e is IOException or UnauthorizedAccessException && attempt < 20) { Thread.Sleep(250); } // the old program is still letting go
         }
-        finally { File.Delete(fresh); }
+        finally
+        {
+            try { if (File.Exists(fresh)) File.Delete(fresh); } catch { }
+        }
     }
 
-    // Ask the DeskShelf that is running to close, so it can tidy up; end it only if it will not. It is
-    // known by answering on our channel, not by its file's name.
+    // Ask the running DeskSpace (or legacy DeskShelf) to close cleanly; kill only after graceful timeout.
     private static bool StopRunning(out string? program)
     {
         program = null;
-        if (!Mutex.TryOpenExisting(Program.Single, out var held)) return true;
+        if (!StopOneInstance(Program.Single, Program.Channel, out var p1)) return false;
+        if (!StopOneInstance(Program.LegacySingle, Program.LegacyChannel, out var p2)) return false;
+        program = p1 ?? p2;
+        return true;
+    }
+
+    private static bool StopOneInstance(string mutexName, string channelName, out string? program)
+    {
+        program = null;
+        if (!Mutex.TryOpenExisting(mutexName, out var held)) return true;
         held.Dispose();
-        if (Program.Send("quit") is not { } id) return false;
+        if (Program.Send("quit", channelName) is not { } id) return false;
         try
         {
             using var other = Process.GetProcessById(id);
             try { program = other.MainModule?.FileName; }
             catch (Win32Exception e) { Log.Write($"stop: {e.GetType().Name}"); }
-            if (other.WaitForExit(8000)) return true;
+            if (other.WaitForExit(15000)) return true;
             other.Kill();
             return other.WaitForExit(4000);
         }
@@ -131,9 +205,10 @@ internal static class Installer
         }
     }
 
-    /// <summary>Earlier copies kept their data beside the program; bring it across once.</summary>
+    /// <summary>Brings data across once from legacy %LOCALAPPDATA%\DeskShelf or earlier folder-based copies.</summary>
     public static void Migrate(string? running = null)
     {
+        if (Directory.Exists(Paths.LegacyData) && MigrateFrom(Paths.LegacyData, Paths.Data)) return;
         var programs = new[] { running, Pins.StartupTarget() }.Concat(OurShortcuts().Select(link => (string?)ReadLink(link).Target));
         var folders = programs.Where(p => !string.IsNullOrEmpty(p)).Select(p => Path.GetDirectoryName(p)!)
             .Append(AppContext.BaseDirectory).Distinct(StringComparer.OrdinalIgnoreCase);
@@ -147,12 +222,12 @@ internal static class Installer
         if (Same(old, data) || File.Exists(state) || !File.Exists(Path.Combine(old, "board.json"))) return false;
         Directory.CreateDirectory(data);
         foreach (var file in Directory.EnumerateFiles(old, "old-wallpaper.*")) File.Copy(file, Path.Combine(data, Path.GetFileName(file)), true);
-        foreach (var folder in new[] { "taskbar-original", "taskbar-icons", "pins", "glyphs" })
+        foreach (var folder in new[] { "taskbar-original", "taskbar-icons", "pins", "glyphs", "widgets", "running-icons", "wallpapers", "deskspace" })
         {
             var source = Path.Combine(old, folder);
             if (!Directory.Exists(source)) continue;
             var target = Directory.CreateDirectory(Path.Combine(data, folder)).FullName;
-            foreach (var file in Directory.EnumerateFiles(source)) File.Copy(file, Path.Combine(target, Path.GetFileName(file)), true);
+            CopyDirectoryContents(source, target);
         }
         var backup = Path.Combine(old, "board.json.bak");
         if (File.Exists(backup)) File.Copy(backup, state + ".bak", true);
@@ -171,7 +246,18 @@ internal static class Installer
         return true;
     }
 
-    /// <summary>Pinned buttons keep working when DeskShelf moves: point the ones that open it at this copy.</summary>
+    private static void CopyDirectoryContents(string source, string target)
+    {
+        foreach (var file in Directory.EnumerateFiles(source))
+            File.Copy(file, Path.Combine(target, Path.GetFileName(file)), true);
+        foreach (var sub in Directory.EnumerateDirectories(source))
+        {
+            var dstSub = Directory.CreateDirectory(Path.Combine(target, Path.GetFileName(sub))).FullName;
+            CopyDirectoryContents(sub, dstSub);
+        }
+    }
+
+    /// <summary>Pinned buttons keep working when DeskSpace moves: point the ones that open it at this copy.</summary>
     public static void Retarget()
     {
         if (!IsThisTheCopyToKeep) return;
@@ -210,21 +296,22 @@ internal static class Installer
         }
     }
 
-    // Shortcuts on the taskbar and in our Start folder that DeskShelf made: they carry its identity,
-    // whatever the program they run is called.
+    // Shortcuts on the taskbar and in our Start folder (including legacy DeskShelf) that carry our identity.
     internal static IEnumerable<string> OurShortcuts() =>
-        new[] { Match.TaskbarFolder, Pins.StartFolder }
+        new[] { Match.TaskbarFolder, Pins.StartFolder, Pins.LegacyStartFolder }
             .Where(Directory.Exists)
             .SelectMany(folder => Directory.GetFiles(folder, "*.lnk"))
-            .Where(link => LinkAppId(link) is { } id && (id == Pins.HomeId || id.StartsWith(Pins.GroupIdPrefix, StringComparison.Ordinal)));
+            .Where(link => LinkAppId(link) is { } id &&
+                (id == Pins.HomeId || id.StartsWith(Pins.GroupIdPrefix, StringComparison.Ordinal) ||
+                 id == Pins.LegacyHomeId || id.StartsWith(Pins.LegacyGroupIdPrefix, StringComparison.Ordinal)));
 
     // Listed under Settings, Apps, like any installed program.
     private static void Register()
     {
         using var key = Registry.CurrentUser.CreateSubKey(Listed);
-        key.SetValue("DisplayName", "DeskShelf");
+        key.SetValue("DisplayName", "DeskSpace");
         key.SetValue("DisplayVersion", Version);
-        key.SetValue("Publisher", "DeskShelf");
+        key.SetValue("Publisher", "DeskSpace");
         key.SetValue("DisplayIcon", Paths.InstalledExe);
         key.SetValue("InstallLocation", Paths.InstallFolder);
         key.SetValue("UninstallString", $"\"{Paths.InstalledExe}\" --uninstall");
@@ -235,14 +322,14 @@ internal static class Installer
 
     public static void Uninstall(bool quiet)
     {
-        if (!quiet && MessageBox.Show($"Remove DeskShelf? Your Windows look is put back. Your layout stays in {Paths.Data} in case you return.",
-                "DeskShelf", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+        if (!quiet && MessageBox.Show($"Remove DeskSpace? Your Windows look is put back. Your layout stays in {Paths.Data} in case you return.",
+                "DeskSpace", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
         using var only = OneAtATime();
         if (only is null) return;
-        if (!StopRunning(out _)) { Warn("DeskShelf is still running and did not close. Close it and try again."); return; }
+        if (!StopRunning(out _)) { Warn("DeskSpace is still running and did not close. Close it and try again."); return; }
         // Held while removing, so a click on a pinned group cannot start it again halfway through.
         using var alone = new Mutex(true, Program.Single, out var first);
-        if (!first) { Warn("DeskShelf started again while being removed. Try once more."); return; }
+        if (!first) { Warn("DeskSpace started again while being removed. Try once more."); return; }
         if (Board.Load(Paths.State) is { } board)
         {
             board.Match.Resume = board.Match.Applied;
@@ -258,24 +345,38 @@ internal static class Installer
     }
 
     /// <summary>
-    /// Ensures the HKCU Native Messaging bridge is registered when upgrading from legacy DeskShelf builds
-    /// (missing registry entry, deleted manifest, or moved host executable). Returns true if (re-)registered.
+    /// Ensures all 5 HKCU Native Messaging browser keys exist and point to a valid manifest in dataDir
+    /// targeting ResolvePreferredHostExe(appDir). Returns true if (re-)registered.
     /// </summary>
     internal static bool EnsureBridgeRegisteredIfMissing(string appDir, string dataDir, RegistryKey? hkcuOverride = null)
     {
         var root = hkcuOverride ?? Registry.CurrentUser;
-        const string probeSubKey = @"Software\Google\Chrome\NativeMessagingHosts\" + Bridge.BridgeProtocol.HostName;
+        var preferredHost = Bridge.NativeMessagingInstaller.ResolvePreferredHostExe(appDir);
+        var dsDataDir = Path.Combine(Path.GetFullPath(dataDir), "deskspace");
+        var expectedManifest = Path.GetFullPath(Path.Combine(dsDataDir, Bridge.BridgeProtocol.HostName + ".json"));
         try
         {
-            using var existingKey = root.OpenSubKey(probeSubKey, writable: false);
-            var existingManifest = existingKey?.GetValue("") as string;
-            if (!string.IsNullOrWhiteSpace(existingManifest) && File.Exists(existingManifest))
+            var allValid = true;
+            foreach (var (_, subKeyPath) in Bridge.NativeMessagingInstaller.BrowserRegistryPaths)
             {
-                using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllBytes(existingManifest));
+                using var existingKey = root.OpenSubKey(subKeyPath, writable: false);
+                var existingManifest = existingKey?.GetValue("") as string;
+                if (string.IsNullOrWhiteSpace(existingManifest) ||
+                    !File.Exists(existingManifest) ||
+                    !Same(existingManifest, expectedManifest))
+                {
+                    allValid = false;
+                    break;
+                }
+            }
+            if (allValid)
+            {
+                using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllBytes(expectedManifest));
                 if (doc.RootElement.ValueKind == System.Text.Json.JsonValueKind.Object &&
                     doc.RootElement.TryGetProperty("path", out var pathEl) &&
                     pathEl.GetString() is { Length: > 0 } hostPath &&
-                    File.Exists(hostPath))
+                    File.Exists(hostPath) &&
+                    Same(hostPath, preferredHost))
                 {
                     return false;
                 }
@@ -283,8 +384,6 @@ internal static class Installer
         }
         catch { /* Treat corrupt or unreadable manifest as missing and heal cleanly. */ }
 
-        var preferredHost = Bridge.NativeMessagingInstaller.ResolvePreferredHostExe(appDir);
-        var dsDataDir = Path.Combine(Path.GetFullPath(dataDir), "deskspace");
         var manifestPath = Bridge.NativeMessagingInstaller.WriteHostManifest(
             dsDataDir, preferredHost, new[] { Bridge.NativeMessagingInstaller.OfficialExtensionId });
         Bridge.NativeMessagingInstaller.RegisterAllBrowsers(manifestPath, hkcuOverride);

@@ -83,7 +83,7 @@ public sealed class UpgradeAndAlgorithmTests : IDisposable
         Directory.CreateDirectory(appDir);
         Directory.CreateDirectory(dataDir);
 
-        var fakeExe = Path.Combine(appDir, "DeskShelf.exe");
+        var fakeExe = Path.Combine(appDir, "DeskSpace.exe");
         var fakeHost = Path.Combine(appDir, "DeskSpaceHost.exe");
         File.WriteAllBytes(fakeExe, new byte[] { 1, 2, 3 });
         File.WriteAllBytes(fakeHost, new byte[] { 4, 5, 6 });
@@ -290,7 +290,7 @@ public sealed class UpgradeAndAlgorithmTests : IDisposable
             Paths.Use(logDir);
             var fakeAws = "AK" + "IA" + "1234567890ABCDEF";
             Log.Write($"probe token={fakeAws} email=alice@example.com");
-            var logText = File.ReadAllText(Path.Combine(logDir, "deskshelf.log"));
+            var logText = File.ReadAllText(Path.Combine(logDir, "deskspace.log"));
             Assert.DoesNotContain(fakeAws, logText);
             Assert.Contains("[AWS_KEY_ID]", logText);
             Assert.DoesNotContain("alice@example.com", logText);
@@ -299,6 +299,69 @@ public sealed class UpgradeAndAlgorithmTests : IDisposable
         finally
         {
             Paths.Use(prevData);
+        }
+    }
+
+    [Fact]
+    public void LegacyDeskShelfData_MigratesToDeskSpace_WithZeroDataLossAndDbDecrypts()
+    {
+        var oldDir = Path.Combine(_tempDir, "legacy-deskshelf");
+        var newDir = Path.Combine(_tempDir, "unified-deskspace");
+        Directory.CreateDirectory(oldDir);
+        Directory.CreateDirectory(Path.Combine(oldDir, "widgets"));
+        Directory.CreateDirectory(Path.Combine(oldDir, "pins"));
+        Directory.CreateDirectory(Path.Combine(oldDir, "running-icons"));
+        File.WriteAllText(Path.Combine(oldDir, "old-wallpaper.jpg"), "wall");
+        File.WriteAllText(Path.Combine(oldDir, "widgets", "custom.json"), "{\"name\":\"test\"}");
+        File.WriteAllText(Path.Combine(oldDir, "pins", "g.ico"), "ico");
+        File.WriteAllText(Path.Combine(oldDir, "running-icons", "before.json"), "{}");
+
+        // Create a real encrypted DeskSpace SQLite3MC DB inside legacy <oldDir>\deskspace\
+        var oldDsDir = Path.Combine(oldDir, "deskspace");
+        using (var db = new ContextDb(oldDsDir))
+        {
+            db.Open();
+            db.UpsertEvent(new RawContextEvent(
+                DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
+                EntityKind.Url,
+                "https://migrated.example.com/doc",
+                "Migrated Doc",
+                "migrated.example.com",
+                "visit",
+                SnapshotSource.Dom,
+                null,
+                "zero loss migration check",
+                "migrated",
+                null,
+                null,
+                0,
+                0));
+        }
+
+        var oldWallPath = Path.Combine(oldDir, "old-wallpaper.jpg");
+        var legacyBoard = new Board();
+        legacyBoard.Match.OldWallpaper = oldWallPath;
+        legacyBoard.Match.Applied = true;
+        legacyBoard.Tiles.Add(new Tile { Id = "tile1234", Name = "KeepMe", Kind = "clock" });
+        legacyBoard.Save(Path.Combine(oldDir, "board.json"));
+
+        Assert.True(Installer.MigrateFrom(oldDir, newDir));
+        Assert.False(Installer.MigrateFrom(oldDir, newDir)); // Idempotent second call
+
+        var migratedBoard = Board.Load(Path.Combine(newDir, "board.json"));
+        Assert.NotNull(migratedBoard);
+        Assert.Equal("KeepMe", migratedBoard!.Tiles[0].Name);
+        Assert.Equal(Path.Combine(newDir, "old-wallpaper.jpg"), migratedBoard.Match.OldWallpaper);
+        Assert.True(File.Exists(Path.Combine(newDir, "widgets", "custom.json")));
+        Assert.True(File.Exists(Path.Combine(newDir, "pins", "g.ico")));
+        Assert.True(File.Exists(Path.Combine(newDir, "running-icons", "before.json")));
+
+        // Encrypted DB & DPAPI DEK copied to newDir must open and decrypt with all rows intact.
+        using (var migratedDb = new ContextDb(Path.Combine(newDir, "deskspace")))
+        {
+            migratedDb.Open();
+            Assert.Equal(1, migratedDb.EntityCount());
+            Assert.NotEmpty(migratedDb.SearchFts("migrated"));
         }
     }
 }

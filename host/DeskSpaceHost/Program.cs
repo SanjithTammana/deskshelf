@@ -22,7 +22,7 @@ internal static class Program
     private const int ErrorFileNotFound = 2;
     private const int ErrorAccessDenied = 5;
     private const int ErrorInsufficientBuffer = 122;
-    private const string SiblingServerName = "DeskShelf.exe";
+    private const string SiblingServerName = "DeskSpace.exe";
 
     private static readonly byte[] ErrOffline = "{\"type\":\"error\",\"ok\":false,\"error\":\"deskspace_offline\"}"u8.ToArray();
     private static readonly byte[] ErrServerVerify = "{\"type\":\"error\",\"ok\":false,\"error\":\"server_verification_failed\"}"u8.ToArray();
@@ -63,9 +63,8 @@ internal static class Program
     {
         using var writeLock = new SemaphoreSlim(1, 1);
         var fullPipePath = @"\\.\pipe\" + pipeName;
-        // Fast-path: ERROR_FILE_NOT_FOUND returns in <1 ms when DeskShelf is offline,
-        // while ERROR_PIPE_BUSY still gets the full 1500 ms connect window.
-        if (!WaitNamedPipeW(fullPipePath, 0))
+        // NMPWAIT_NOWAIT (1) returns immediately if busy; 0 means NMPWAIT_USE_DEFAULT_WAIT (30s block!).
+        if (!WaitNamedPipeW(fullPipePath, 1))
         {
             var err = Marshal.GetLastWin32Error();
             if (err == ErrorAccessDenied)
@@ -142,7 +141,7 @@ internal static class Program
             {
                 if (Volatile.Read(ref inFlight) > 0)
                 {
-                    try { allDrained.Wait(TimeSpan.FromMilliseconds(400), linked.Token); } catch (OperationCanceledException) { }
+                    try { allDrained.Wait(TimeSpan.FromMilliseconds(1500), linked.Token); } catch (OperationCanceledException) { }
                 }
                 linked.Cancel();
             }

@@ -25,7 +25,7 @@ internal sealed partial class BoardWindow
             ("Add widget…", ShowGallery), ("Add app…", ShowApps), ("Themes…", ShowThemes),
             ("DeskSpace Control…", () => OpenControlRequested?.Invoke()),
             (Editing ? "Done editing" : "Edit layout", () => SetEditing(!Editing)),
-            ("Close DeskShelf (old desktop)", () => Application.Current.Shutdown())
+            ("Close DeskSpace (old desktop)", () => Application.Current.Shutdown())
         })
         {
             var item = new MenuItem { Header = text };
@@ -128,7 +128,7 @@ internal sealed partial class BoardWindow
         Item("DeskSpace Control…", () => OpenControlRequested?.Invoke());
         Item("Edit screen", () => SetEditing(!Editing), Editing);
         if (ScreensMenu() is { } screens) menu.Items.Add(screens);
-        Item("Close DeskShelf", () => Application.Current.Shutdown());
+        Item("Close DeskSpace", () => Application.Current.Shutdown());
         return menu;
     }
 

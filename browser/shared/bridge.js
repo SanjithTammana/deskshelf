@@ -9,7 +9,8 @@ function byteLengthUtf8(str) {
   return new TextEncoder().encode(str).length;
 }
 
-const DEDUP_READ_TYPES = new Set(['hello', 'theme_get', 'board_get', 'ia_list', 'focus_get', 'status_get']);
+const DEDUP_READ_TYPES = new Set(['hello', 'theme_get', 'board_get', 'ia_list', 'focus_get', 'status_get', 'sync_snapshot', 'threads_get']);
+const BRIDGE_TIMEOUT_MS = 5_000;
 
 /**
  * Lazy single-spine Native Messaging client (the ONLY file calling connectNative).
@@ -56,9 +57,11 @@ async function sendBridgeMessageInner(message, bypassCooldown) {
   return new Promise((resolve) => {
     let settled = false;
     let port = null;
+    let timeoutId = 0;
     const finish = async (result, markOffline = false) => {
       if (settled) return;
       settled = true;
+      if (timeoutId) clearTimeout(timeoutId);
       try { if (port) port.disconnect(); } catch {}
       if (session) {
         try {
@@ -68,6 +71,10 @@ async function sendBridgeMessageInner(message, bypassCooldown) {
       }
       resolve(result);
     };
+
+    timeoutId = setTimeout(() => {
+      finish({ ok: false, error: 'bridge_timeout' }, true);
+    }, BRIDGE_TIMEOUT_MS);
 
     try {
       port = runtime.connectNative(HOST_NAME);

@@ -23,10 +23,10 @@ dotnet test (Join-Path $root 'tests\DeskSpace.Tests\DeskSpace.Tests.csproj') --l
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 if (-not $SkipSmoke) {
-    $armExe = Join-Path $root 'dist\win-arm64\DeskShelf.exe'
+    $armExe = Join-Path $root 'dist\win-arm64\DeskSpace.exe'
     $armHost = Join-Path $root 'dist\win-arm64\DeskSpaceHost.exe'
     if (Test-Path $armExe) {
-        Write-Host "`n[5/6] Single-File win-arm64 DeskShelf.exe Smoke + NativeAOT DeskSpaceHost.exe Offline Check..." -ForegroundColor Yellow
+        Write-Host "`n[5/6] Single-File win-arm64 DeskSpace.exe Smoke + NativeAOT DeskSpaceHost.exe Offline Check..." -ForegroundColor Yellow
         $report = Join-Path $env:TEMP ('ds-smoke-' + [guid]::NewGuid().ToString('N') + '.txt')
         $proc = Start-Process -FilePath $armExe -ArgumentList '--deskspace-smoke', $report -Wait -PassThru
         if ($proc.ExitCode -ne 0 -or -not (Test-Path $report)) { throw "Smoke test failed (exit=$($proc.ExitCode))" }
@@ -37,7 +37,7 @@ if (-not $SkipSmoke) {
         Write-Host "DeskSpaceHost.exe present ($([math]::Round((Get-Item $armHost).Length / 1MB, 2)) MB) — verified by TIpc01d probe." -ForegroundColor Gray
     }
     if ((Test-Path $armExe) -and (Test-Path $armHost)) {
-        Write-Host "`n[6/6] Real Unmocked 3-Process MV3 E2E (Brave <-> DeskSpaceHost.exe <-> DeskShelf.exe)..." -ForegroundColor Yellow
+        Write-Host "`n[6/6] Real Unmocked 3-Process MV3 E2E (Brave <-> DeskSpaceHost.exe <-> DeskSpace.exe)..." -ForegroundColor Yellow
         node (Join-Path $root 'browser\verify-live-e2e.mjs')
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     }

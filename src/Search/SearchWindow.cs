@@ -26,7 +26,7 @@ internal sealed class SearchWindow : Window
     public SearchWindow(IReadOnlyList<Found> all, string typed = "")
     {
         _all = all;
-        Title = "DeskShelf search";
+        Title = "DeskSpace search";
         WindowStyle = WindowStyle.None;
         ResizeMode = ResizeMode.NoResize;
         ShowInTaskbar = false;
@@ -61,7 +61,7 @@ internal sealed class SearchWindow : Window
             else return;
             e.Handled = true;
         };
-        Deactivated += (_, _) => Dismiss();
+        Deactivated += (_, _) => { if (!_closing && IsLoaded) Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Input, Dismiss); };
         Closing += (_, _) => _closing = true;
         SourceInitialized += (_, _) =>
         {
@@ -80,7 +80,7 @@ internal sealed class SearchWindow : Window
     {
         if (_closing) return;
         _closing = true;
-        Close();
+        try { Close(); } catch (InvalidOperationException) { }
     }
 
     public void Accept(int which)

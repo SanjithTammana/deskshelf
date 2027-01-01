@@ -113,9 +113,13 @@ document.getElementById('btn-back').addEventListener('click', () => {
 document.getElementById('btn-default').addEventListener('click', () => {
   const panel = document.getElementById('blocklist-panel');
   panel.hidden = !panel.hidden;
+  if (panel.hidden) {
+    setStatus('Blocklist editor closed.');
+    return;
+  }
   chrome.runtime.sendMessage({ type: 'DS_OPEN_CONTROL' }, (resp) => {
-    if (resp?.ok) setStatus('Opened DeskSpace Control & inline blocklist editor.');
-    else setStatus(panel.hidden ? 'Blocklist editor closed.' : 'Editing local Focus blocklist (desktop offline).');
+    if (chrome.runtime?.lastError || !resp?.ok) setStatus('Editing local Focus blocklist (desktop offline).');
+    else setStatus('Opened DeskSpace Control & inline blocklist editor.');
   });
 });
 
@@ -133,7 +137,15 @@ document.getElementById('blocklist-form').addEventListener('submit', (e) => {
 });
 
 chrome.storage.onChanged.addListener((changes, area) => {
-  if (area === 'local' && changes.ds_theme_v1) applyThemeToDocument(changes.ds_theme_v1.newValue);
+  if (area !== 'local') return;
+  if (changes.ds_theme_v1) applyThemeToDocument(changes.ds_theme_v1.newValue);
+  if (changes[FOCUS_KEY]) {
+    const next = changes[FOCUS_KEY].newValue;
+    blocklist = next && Array.isArray(next.blocklist) ? next.blocklist : [];
+    safeTarget = resolveSafeReturnUrl(validDomain, rawTarget, blocklist);
+    updateRationale();
+    renderBlocklist();
+  }
 });
 
 (async () => {

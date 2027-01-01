@@ -57,7 +57,7 @@ internal sealed class Flyout : Window
             Activate();
         };
         Closing += (_, _) => _closing = true; // closed by Windows: losing focus must not close it again
-        Deactivated += (_, _) => Dismiss();
+        Deactivated += (_, _) => { if (!_closing && IsLoaded) Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Input, Dismiss); };
         KeyDown += (_, e) => { if (e.Key == Key.Escape) Dismiss(); };
     }
 
@@ -69,6 +69,6 @@ internal sealed class Flyout : Window
     {
         if (_closing) return;
         _closing = true;
-        Close();
+        try { Close(); } catch (InvalidOperationException) { }
     }
 }

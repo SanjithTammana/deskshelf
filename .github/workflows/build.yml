@@ -58,12 +58,12 @@ jobs:
         run: |
           dotnet publish -c Release -r win-${{ matrix.arch }} -p:SelfTest=true -o selftest/next
           if ($LASTEXITCODE -ne 0) { throw 'the self test build failed' }
-          $test = Start-Process selftest/next/DeskShelf.exe -ArgumentList '--selftest', "`"$PWD/selftest/results`"" -PassThru
+          $test = Start-Process selftest/next/DeskSpace.exe -ArgumentList '--selftest', "`"$PWD/selftest/results`"" -PassThru
           if (-not $test.WaitForExit(600000)) { $test.Kill(); throw 'the self test timed out' }
           Get-Content selftest/results/selftest.txt
           if (-not (Select-String -Path selftest/results/selftest.txt -SimpleMatch -CaseSensitive 'ALL PASSED')) { exit 1 }
 
-      - name: Build Release Binaries (DeskShelf.exe + NativeAOT DeskSpaceHost.exe)
+      - name: Build Release Binaries (DeskSpace.exe + NativeAOT DeskSpaceHost.exe)
         shell: pwsh
         env:
           REF: ${{ github.ref }}
@@ -74,15 +74,15 @@ jobs:
           dotnet publish host/DeskSpaceHost/DeskSpaceHost.csproj -c Release -r win-${{ matrix.arch }} -p:Version=$version -p:DebugType=none -o out
           if ($LASTEXITCODE -ne 0) { throw 'DeskSpaceHost NativeAOT build failed' }
           New-Item -ItemType Directory release -Force | Out-Null
-          $check = Start-Process out/DeskShelf.exe -ArgumentList '--check', "`"$PWD/check.txt`"" -PassThru
+          $check = Start-Process out/DeskSpace.exe -ArgumentList '--check', "`"$PWD/check.txt`"" -PassThru
           if (-not $check.WaitForExit(120000)) { $check.Kill(); throw 'release --check timed out' }
           if ($check.ExitCode -ne 0) { throw "release --check failed ($($check.ExitCode))" }
           Get-Content check.txt
-          $smoke = Start-Process out/DeskShelf.exe -ArgumentList '--deskspace-smoke', "`"$PWD/smoke.txt`"" -PassThru
+          $smoke = Start-Process out/DeskSpace.exe -ArgumentList '--deskspace-smoke', "`"$PWD/smoke.txt`"" -PassThru
           if (-not $smoke.WaitForExit(120000)) { $smoke.Kill(); throw 'release --deskspace-smoke timed out' }
           if ($smoke.ExitCode -ne 0) { throw "release --deskspace-smoke failed ($($smoke.ExitCode))" }
           Get-Content smoke.txt
-          Compress-Archive -Path out/DeskShelf.exe, out/DeskSpaceHost.exe -DestinationPath "release/DeskSpace-$version-win-${{ matrix.arch }}.zip" -Force
+          Compress-Archive -Path out/DeskSpace.exe, out/DeskSpaceHost.exe -DestinationPath "release/DeskSpace-$version-win-${{ matrix.arch }}.zip" -Force
 
       - name: Optional Authenticode Signing (when SIGN_CERT_PFX configured)
         if: env.SIGN_CERT_PFX != ''
@@ -99,7 +99,7 @@ jobs:
           $pfxPath = Join-Path $env:RUNNER_TEMP 'deskspace-sign.pfx'
           try {
             [System.IO.File]::WriteAllBytes($pfxPath, [Convert]::FromBase64String($env:SIGN_CERT_PFX))
-            $targets = @('out/DeskShelf.exe', 'out/DeskSpaceHost.exe')
+            $targets = @('out/DeskSpace.exe', 'out/DeskSpaceHost.exe')
             & $signtool sign /f $pfxPath /p $env:SIGN_CERT_PASSWORD /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 $targets
             if ($LASTEXITCODE -ne 0) { throw "signtool sign failed ($LASTEXITCODE)" }
             & $signtool verify /pa $targets

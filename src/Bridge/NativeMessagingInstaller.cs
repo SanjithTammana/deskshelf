@@ -44,13 +44,13 @@ internal static class NativeMessagingInstaller
 
     public const string DedicatedHostExeName = "DeskSpaceHost.exe";
 
-    /// <summary>Returns sibling DeskSpaceHost.exe when published beside DeskShelf.exe, else DeskShelf.exe.</summary>
+    /// <summary>Returns sibling DeskSpaceHost.exe when published beside DeskSpace.exe, else DeskSpace.exe.</summary>
     public static string ResolvePreferredHostExe(string appDirectory)
     {
         var fullDir = Path.GetFullPath(appDirectory);
         var hostPath = Path.Combine(fullDir, DedicatedHostExeName);
         if (File.Exists(hostPath)) return hostPath;
-        return Path.Combine(fullDir, "DeskShelf.exe");
+        return Path.Combine(fullDir, "DeskSpace.exe");
     }
 
     public static string WriteHostManifest(string directory, string exePath, IEnumerable<string> allowedExtensionIds)

@@ -66,6 +66,9 @@ internal sealed class ScreenManager
             var window = new BoardWindow(Board.View(d.Id), _main.LayoutFile, d) { Simulating = _main.Simulating, Screens = this };
             window.Saved += Notice;
             window.PinRequested = _main.PinRequested;
+            window.OpenControlRequested = _main.OpenControlRequested;
+            window.MatchRequested = _main.MatchRequested;
+            window.RestoreRequested = _main.RestoreRequested;
             _windows[d.Id] = window;
             window.Show();
             var layout = Board.Screens[d.Id];
@@ -75,7 +78,7 @@ internal sealed class ScreenManager
                 if (window.Board.Tiles.Count == 0)
                 {
                     window.AddWidget("clock", 2, 1);
-                    window.Notify("DeskShelf is on this screen too. Right-click for widgets, apps, or to turn it off here.");
+                    window.Notify("DeskSpace is on this screen too. Right-click for widgets, apps, or to turn it off here.");
                 }
             }
         }

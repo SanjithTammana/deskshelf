@@ -9,16 +9,21 @@ namespace DeskShelf;
 
 internal static class Program
 {
-    internal const string Single = "DeskShelf.single"; // held while DeskShelf runs
-    internal static string Channel = "DeskShelf"; // the pipe a second launch speaks through
+    internal const string Single = "DeskSpace.single"; // held while DeskSpace runs
+    internal const string LegacySingle = "DeskShelf.single"; // legacy v1/v2 single-instance mutex
+    internal static string Channel = "DeskSpace"; // the pipe a second launch speaks through
+    internal const string LegacyChannel = "DeskShelf";
     private static readonly List<FileSystemWatcher> Watchers = new();
     private static DeskSpaceRuntime? _runtime;
+    private static string _cachedThemeJson = new Theme().ExportThemeJson();
+    private static object _cachedBoardTiles = Array.Empty<object>();
 
     [STAThread]
     private static void Main(string[] args)
     {
         // Intercept Native Messaging relay BEFORE WPF Application, DI, SQLite, or ONNX (F-S104 / cold-start budget).
-        if (args.Length > 0 && args[0] == "--browser-host")
+        // Chromium passes "chrome-extension://<id>/" as args[0] when launching a host manifest directly.
+        if (args.Length > 0 && (args[0] == "--browser-host" || args[0].StartsWith("chrome-extension://", StringComparison.OrdinalIgnoreCase)))
         {
             Environment.ExitCode = Bridge.BrowserHostRelay.Run(args);
             return;
@@ -102,11 +107,29 @@ internal static class Program
         Look.Apply(board.Theme);
         board.Columns = int.MaxValue / 2; board.Rows = int.MaxValue / 2;
         var window = new BoardWindow(board, Paths.State);
-        // If something does bring the app down, do not leave the desktop empty.
+        var screens = new ScreenManager(window, Display.Connected) { Removed = Installer.DropPins };
+        var running = new RunningIcons();
+        void LowerAll()
+        {
+            window.Lower();
+            foreach (var other in screens.Others) other.Lower();
+        }
+        // Keep lock-free snapshots so pipe IPC never blocks on window.Dispatcher (prevents modal & exit deadlocks).
+        RefreshBridgeSnapshots(window);
+        window.Rebuilt += () => RefreshBridgeSnapshots(window);
+        window.Saved += () => RefreshBridgeSnapshots(window);
+        // If something does bring the app down, do not leave the desktop empty or taskbar buttons stuck themed.
         AppDomain.CurrentDomain.UnhandledException += (_, e) =>
         {
             Log.Write("crash: " + e.ExceptionObject);
+            try { running.Stop(); } catch { }
             Match.ShowDesktopIcons(window.Board.Match, true);
+        };
+        app.SessionEnding += (_, _) =>
+        {
+            Closing.Cancel();
+            try { Match.ShowDesktopIcons(window.Board.Match, true); } catch { }
+            try { window.Board.Save(Paths.State); } catch { }
         };
         TaskScheduler.UnobservedTaskException += (_, e) =>
         {
@@ -116,18 +139,21 @@ internal static class Program
         window.PinRequested = Pin;
         window.MatchRequested = () => ApplyToWindows(window);
         window.RestoreRequested = () => ApplyToWindows(window, restore: true);
-        window.OpenControlRequested = () => Control.ControlWindow.ShowSingle(_runtime?.Db, _runtime?.Ring, _runtime?.IaStore, _runtime);
+        window.OpenControlRequested = () =>
+        {
+            LowerAll();
+            Control.ControlWindow.ShowSingle(_runtime?.Db, _runtime?.Ring, _runtime?.IaStore, _runtime);
+        };
         if (board.Route(Board.Shortcuts())) window.Rebuild();
         Installer.Retarget();
         Installer.RestorePins(board, Path.Combine(Paths.Data, "pins"), Pins.StartFolder);
         board.Save(Paths.State);
+        RefreshBridgeSnapshots(window);
         window.Show();
-        var screens = new ScreenManager(window, Display.Connected) { Removed = Installer.DropPins };
         screens.Sync();
         Watch(window);
-        Listen(app, window);
+        Listen(app, window, LowerAll);
         FollowScreen(window, screens);
-        var running = new RunningIcons();
         running.Start(window);
         // DeskSpace v3 live runtime (Stage 1 data plane + Stage 2 policies + hardened pipe IPC).
         Bridge.PipeServer? bridgeServer = null;
@@ -136,15 +162,13 @@ internal static class Program
             var dsDir = Path.Combine(Paths.Data, "deskspace");
             _runtime = new DeskSpaceRuntime(
                 dsDir,
-                themeJsonProvider: () => window.Dispatcher.InvokeAsync(() => window.Board.Theme.ExportThemeJson()).Task.WaitAsync(TimeSpan.FromSeconds(2)).GetAwaiter().GetResult(),
-                boardTilesProvider: () => window.Dispatcher.InvokeAsync(() =>
-                    window.Board.AllTiles
-                        .Where(t => t.Kind == "apps")
-                        .SelectMany(t => t.Apps)
-                        .Take(20)
-                        .Select(a => new { title = Board.Stem(a), path = a })
-                        .ToArray()).Task.WaitAsync(TimeSpan.FromSeconds(2)).GetAwaiter().GetResult(),
-                openControlAction: () => _ = window.Dispatcher.InvokeAsync(() => Control.ControlWindow.ShowSingle(_runtime?.Db, _runtime?.Ring, _runtime?.IaStore, _runtime)));
+                themeJsonProvider: () => Volatile.Read(ref _cachedThemeJson),
+                boardTilesProvider: () => Volatile.Read(ref _cachedBoardTiles),
+                openControlAction: () => _ = window.Dispatcher.InvokeAsync(() =>
+                {
+                    LowerAll();
+                    Control.ControlWindow.ShowSingle(_runtime?.Db, _runtime?.Ring, _runtime?.IaStore, _runtime);
+                }));
             _runtime.Start(startWinEventCollector: true);
             if (Installer.IsThisTheCopyToKeep && Environment.ProcessPath is { Length: > 0 } exePath)
             {
@@ -160,26 +184,24 @@ internal static class Program
             bridgeServer.Start();
         }
         catch (Exception e) { Log.Write($"deskspace init: {e.GetType().Name} {e.Message}"); }
+        // FIRST restore desktop icons & save board so slow background teardown can never prevent recovery.
         app.Exit += (_, _) =>
         {
-            try { bridgeServer?.Dispose(); } catch { }
-            try { _runtime?.Dispose(); } catch { }
+            Closing.Cancel();
+            var alone = Monitor.TryEnter(Matching, 5000);
+            try { Match.ShowDesktopIcons(window.Board.Match, true); } catch { }
+            try { window.Board.Save(Paths.State); } catch { }
+            if (alone) Monitor.Exit(Matching);
         };
         app.Exit += (_, _) =>
         {
-            // Whatever happens here, the next handler must still give the desktop back and save.
             try { running.Stop(); }
             catch (Exception e) { Log.Write($"running icons: stop: {e.GetType().Name} {e.HResult:X8}"); }
         };
         app.Exit += (_, _) =>
         {
-            // Let a change to Windows that is under way finish, so it cannot hide the icons after this.
-            Closing.Cancel();
-            var alone = Monitor.TryEnter(Matching, 5000);
-            // With DeskShelf closed there would be nothing on the desktop, so give the icons back.
-            Match.ShowDesktopIcons(window.Board.Match, true);
-            window.Board.Save(Paths.State);
-            if (alone) Monitor.Exit(Matching);
+            try { bridgeServer?.Dispose(); } catch { }
+            try { _runtime?.Dispose(); } catch { }
         };
 
         // keep it that way after a restart or an update, and bring it back after a reinstall
@@ -423,11 +445,32 @@ internal static class Program
         catch (Exception e) { Log.Write($"launch failed: {e.GetType().Name} {e.HResult:X8}"); }
     }
 
-    private static void Handle(Application app, BoardWindow window, string request)
+    internal static void RefreshBridgeSnapshots(BoardWindow window)
+    {
+        try
+        {
+            Volatile.Write(ref _cachedThemeJson, window.Board.Theme.ExportThemeJson());
+            var tiles = window.Board.AllTiles
+                .Where(t => t.Kind == "apps")
+                .SelectMany(t => t.Apps)
+                .Take(20)
+                .Select(a => new { title = Board.Stem(a), path = a })
+                .ToArray();
+            Volatile.Write(ref _cachedBoardTiles, tiles);
+        }
+        catch { }
+    }
+
+    private static void Handle(Application app, BoardWindow window, string request, Action? lowerAll = null)
     {
         if (request == "quit") { app.Shutdown(); return; }
         if (request == "edit") { window.SetEditing(true); return; }
-        if (request == "control") { Control.ControlWindow.ShowSingle(_runtime?.Db, _runtime?.Ring, _runtime?.IaStore, _runtime); return; }
+        if (request == "control")
+        {
+            lowerAll?.Invoke();
+            Control.ControlWindow.ShowSingle(_runtime?.Db, _runtime?.Ring, _runtime?.IaStore, _runtime);
+            return;
+        }
         var tile = window.Board.AllTiles.FirstOrDefault(t => t.Id == request);
         if (tile is null) return;
         var apps = tile.Apps.Where(Board.Exists).ToList();
@@ -520,7 +563,8 @@ internal static class Program
         }
     }
 
-    private static void Listen(Application app, BoardWindow window) => Listen(request => window.Dispatcher.InvokeAsync(() => Handle(app, window, request)).Task);
+    private static void Listen(Application app, BoardWindow window, Action? lowerAll = null) =>
+        Listen(request => window.Dispatcher.InvokeAsync(() => Handle(app, window, request, lowerAll)).Task);
 
     internal static void Listen(Func<string, Task> handle) => Listen(Channel, handle);
 
@@ -560,14 +604,14 @@ internal static class Program
         return null;
     }
 
-    /// <summary>Hands a request to the DeskShelf already running, and says which process that is.</summary>
-    public static int? Send(string request)
+    /// <summary>Hands a request to the DeskSpace (or legacy DeskShelf) already running, and says which process that is.</summary>
+    public static int? Send(string request, string? channel = null)
     {
         try
         {
             // The click came to this new process, so it passes its right to take focus to the running one.
             AllowSetForegroundWindow(-1);
-            using var client = new NamedPipeClientStream(".", Channel, PipeDirection.Out, PipeOptions.CurrentUserOnly);
+            using var client = new NamedPipeClientStream(".", channel ?? Channel, PipeDirection.Out, PipeOptions.CurrentUserOnly);
             client.Connect(2000);
             int? peer = GetNamedPipeServerProcessId(client.SafePipeHandle, out var id) ? (int)id : null;
             using var writer = new StreamWriter(client);

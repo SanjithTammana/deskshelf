@@ -55,13 +55,14 @@ internal sealed partial class BoardWindow : Window
     public Tile? Open => _open;
     public Action<PinTarget>? PinRequested;
     public Action? MatchRequested, RestoreRequested, OpenControlRequested;
+    public void Lower() => _level?.Lower();
 
     public BoardWindow(Board board, string file, Display? display = null)
     {
         _display = display;
         Board = board;
         _file = file;
-        Title = "DeskShelf";
+        Title = "DeskSpace";
         WindowStyle = WindowStyle.None;
         // An opaque window is drawn by the graphics card; a see-through one this size is not.
         Background = Brushes.Black;

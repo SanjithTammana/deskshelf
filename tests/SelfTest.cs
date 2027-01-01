@@ -648,7 +648,7 @@ internal static class SelfTest
                 var group2 = PinTarget.App(shortcuts.First(x => x.Contains("PyCharm")));
                 var single2 = Pins.Make(group2, true, Path.Combine(output, "pins"), Path.Combine(output, "pins"));
                 var read = Native.ReadLink(single2);
-                Check(read.Target.EndsWith("DeskShelf.exe") && File.Exists(read.Icon), "a single app can be given its own themed pin");
+                Check(read.Target.EndsWith("DeskSpace.exe") && File.Exists(read.Icon), "a single app can be given its own themed pin");
             }
             catch (Exception e)
             {

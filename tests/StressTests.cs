@@ -10,7 +10,7 @@ internal static class StressTests
 {
     public static async Task Run(Action<bool, string> check, string output, string editor)
     {
-        var log = Path.Combine(Paths.Data, "deskshelf.log");
+        var log = Path.Combine(Paths.Data, "deskspace.log");
         int Faults() => File.Exists(log) ? File.ReadLines(log).Count(l => l.Contains("unhandled") || l.Contains("widget:") || l.Contains("agenda:")) : 0;
         var faults = Faults();
         var feeds = (Feed.Fetch, Feed.Now);

@@ -28,7 +28,7 @@ import { fileURLToPath } from 'node:url';
  */
 const dir = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(dir, '..');
-const deskShelfExe = path.join(repoRoot, 'dist', 'win-arm64', 'DeskShelf.exe');
+const deskShelfExe = path.join(repoRoot, 'dist', 'win-arm64', 'DeskSpace.exe');
 const hostExe = path.join(repoRoot, 'dist', 'win-arm64', 'DeskSpaceHost.exe');
 const manifestPath = path.join(dir, 'manifest.json');
 const outIdx = process.argv.indexOf('--out');
@@ -96,7 +96,7 @@ async function startE2eServer(readyFile) {
     if (fs.existsSync(readyFile + '.err')) throw new Error('E2E server error: ' + fs.readFileSync(readyFile + '.err', 'utf8'));
     await new Promise((r) => setTimeout(r, 100));
   }
-  throw new Error('DeskShelf.exe --deskspace-e2e-server did not signal ready');
+  throw new Error('DeskSpace.exe --deskspace-e2e-server did not signal ready');
 }
 
 const extManifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
