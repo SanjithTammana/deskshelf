@@ -215,14 +215,22 @@ internal sealed class PipeServer : IDisposable
             if (requireMediumIntegrity && !HasAtLeastMediumIntegrity(proc))
                 return false;
 
-            var sb = new StringBuilder(1024);
-            var size = sb.Capacity;
-            if (!QueryFullProcessImageNameW(proc, 0, sb, ref size))
-                return false;
-
-            var canonical = Path.GetFullPath(sb.ToString(0, size));
-            // Fail closed on empty allowlist (F-C06).
-            return allowedExePaths.Count > 0 && allowedExePaths.Contains(canonical);
+            var cap = 1024;
+            while (cap <= 32768)
+            {
+                var sb = new StringBuilder(cap);
+                var size = sb.Capacity;
+                if (QueryFullProcessImageNameW(proc, 0, sb, ref size))
+                {
+                    var canonical = Path.GetFullPath(sb.ToString(0, size));
+                    // Fail closed on empty allowlist (F-C06).
+                    return allowedExePaths.Count > 0 && allowedExePaths.Contains(canonical);
+                }
+                if (Marshal.GetLastWin32Error() != 122) // ERROR_INSUFFICIENT_BUFFER
+                    return false;
+                cap *= 2;
+            }
+            return false;
         }
         finally
         {

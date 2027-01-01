@@ -46,17 +46,24 @@ internal sealed class ControlWindow : Window
     private readonly ContextDb? _db;
     private readonly EventRingBuffer? _ring;
     private readonly IAOverrideStore? _iaStore;
+    private readonly DeskSpaceRuntime? _runtime;
     private readonly Action<string>? _onWipeBroadcast;
     private readonly DispatcherTimer _refreshTimer;
     private readonly ObservableCollection<DeskShelf.Context.FeedEntry> _feedItems = new();
     private readonly ObservableCollection<DiscardDomainItem> _discardItems = new();
     private readonly ObservableCollection<IaRuleItem> _iaItems = new();
+    private CancellationTokenSource? _refreshCts;
+    private int _refreshRunning;
+    private int _refreshDirty;
 
     private readonly TextBlock _dotText;
+    private readonly TextBlock _titleText;
     private readonly TextBlock _metaText;
     private readonly TextBlock _actionStatus;
+    private readonly TextBlock _disclaimerText;
     private readonly TextBlock _feedEmptyText;
     private readonly TextBlock _collectorsStatusText;
+    private readonly TextBlock _vetoesText;
     private readonly TextBox _searchBox;
     private readonly TextBox _discardDomainBox;
     private readonly TextBox _iaTargetBox;
@@ -65,9 +72,22 @@ internal sealed class ControlWindow : Window
     private readonly ListBox _discardList;
     private readonly ListBox _iaList;
     private readonly Button _pauseBtn;
+    private readonly Button _wipeBtn;
+    private readonly Button _closeBtn;
     private readonly Button[] _navPills = new Button[4];
     private readonly Button _primCycleBtn;
     private readonly Border _header;
+    private readonly Border _navTrack;
+    private readonly Border _feedCard;
+    private readonly Border _policiesCard;
+    private readonly Border _sleepCard;
+    private readonly Border _iaCard;
+    private readonly Border _searchWrap;
+    private readonly Border _discardWrap;
+    private readonly Border _targetWrap;
+    private readonly Border _valueWrap;
+    private readonly Border _shell;
+    private readonly StackPanel _collectorRows;
     private readonly TabControl _tabs;
     private string _selectedPrimitive = IaPrimitive.Partition;
     private string _activeQuery = "";
@@ -90,24 +110,28 @@ internal sealed class ControlWindow : Window
     public int IaRuleCount => _iaItems.Count;
     public string ActionStatusText => _actionStatus.Text;
 
-    public static ControlWindow ShowSingle(ContextDb? db, EventRingBuffer? ring, IAOverrideStore? iaStore, Action<string>? onWipeBroadcast = null)
+    public static ControlWindow ShowSingle(ContextDb? db, EventRingBuffer? ring, IAOverrideStore? iaStore, DeskSpaceRuntime? runtime, Action<string>? onWipeBroadcast = null)
     {
         if (_activeWindow is { _closed: false } existing)
         {
             existing.Activate();
             return existing;
         }
-        var win = new ControlWindow(db, ring, iaStore, onWipeBroadcast);
+        var win = new ControlWindow(db, ring, iaStore, onWipeBroadcast, runtime);
         _activeWindow = win;
         win.Show();
         return win;
     }
 
-    internal ControlWindow(ContextDb? db, EventRingBuffer? ring, IAOverrideStore? iaStore, Action<string>? onWipeBroadcast = null)
+    public static ControlWindow ShowSingle(ContextDb? db, EventRingBuffer? ring, IAOverrideStore? iaStore, Action<string>? onWipeBroadcast = null)
+        => ShowSingle(db, ring, iaStore, runtime: null, onWipeBroadcast);
+
+    internal ControlWindow(ContextDb? db, EventRingBuffer? ring, IAOverrideStore? iaStore, Action<string>? onWipeBroadcast = null, DeskSpaceRuntime? runtime = null)
     {
         _db = db;
         _ring = ring;
         _iaStore = iaStore;
+        _runtime = runtime;
         _onWipeBroadcast = onWipeBroadcast;
 
         Title = "DeskSpace Control";
@@ -143,11 +167,13 @@ internal sealed class ControlWindow : Window
         var wipeBtn = Look.Button(Look.Text("WIPE", 10, Look.Red), () => OnWipeClick(null, new RoutedEventArgs()), radius: 14);
         wipeBtn.Padding = new Thickness(12, 5, 12, 5);
         wipeBtn.Margin = new Thickness(0, 0, 8, 0);
+        _wipeBtn = wipeBtn;
 
         var closeBtn = Look.Button("×", Close, radius: 12);
         closeBtn.Width = 26;
         closeBtn.Height = 26;
         closeBtn.Padding = new Thickness(0, 0, 0, 2);
+        _closeBtn = closeBtn;
 
         rightControls.Children.Add(_pauseBtn);
         rightControls.Children.Add(wipeBtn);
@@ -157,7 +183,8 @@ internal sealed class ControlWindow : Window
 
         var leftTitle = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
         var titleRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-        titleRow.Children.Add(Look.Text("⠿  DESKSPACE", 13, Look.Ink));
+        _titleText = Look.Text("⠿  DESKSPACE", 13, Look.Ink);
+        titleRow.Children.Add(_titleText);
         _dotText = Look.Text("  ●", 10, Look.Red);
         titleRow.Children.Add(_dotText);
         leftTitle.Children.Add(titleRow);
@@ -189,6 +216,7 @@ internal sealed class ControlWindow : Window
             Margin = new Thickness(0, 0, 0, 14),
             Child = navGrid
         };
+        _navTrack = navTrack;
         Grid.SetRow(navTrack, 1);
         root.Children.Add(navTrack);
 
@@ -222,11 +250,13 @@ internal sealed class ControlWindow : Window
         searchRow.Children.Add(searchBtn);
 
         _searchBox = BuildMonoInput("Search local FTS5 index…");
-        searchRow.Children.Add(WrapInput(_searchBox));
+        _searchWrap = WrapInput(_searchBox);
+        searchRow.Children.Add(_searchWrap);
         Grid.SetRow(searchRow, 0);
         feedGrid.Children.Add(searchRow);
 
         var feedCard = new Border { Background = Brushes.Transparent, BorderBrush = Look.Edge, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(14), Padding = new Thickness(4) };
+        _feedCard = feedCard;
         var feedInner = new Grid();
         _feedList = new ListBox
         {
@@ -258,34 +288,19 @@ internal sealed class ControlWindow : Window
         feedGrid.Children.Add(delFeedBtn);
         _tabs.Items.Add(new TabItem { Header = "FEED", Content = feedGrid });
 
-        // ---- Tab 2: POLICIES ----
+        // ---- Tab 2: POLICIES (honest runtime collector status — zero hardcoded active dots) ----
         var policiesStack = new StackPanel();
-        var collectorRows = new StackPanel();
-        string[] items =
-        {
-            "WINEVENT FOREGROUND HOOK  ·  0% idle polling",
-            "IDE STATE ADAPTERS  ·  VS Code / Cursor / Windsurf / JetBrains",
-            "DIRECT .GIT/HEAD READER  ·  zero git.exe spawns, UNC-blocked",
-            "OFFICE ROT & PDF CORRELATOR  ·  local metadata only",
-            "ISOLATED-WORLD EXTRACTOR  ·  opt-in, 0 DOM mutations",
-            "STAGE 3 LOCAL AI  ·  OFF by default (idle-evicted worker)"
-        };
-        for (var i = 0; i < items.Length; i++)
-        {
-            var row = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, i == 0 ? 0 : 8, 0, 0) };
-            row.Children.Add(Look.Text("●  ", 9, i == items.Length - 1 ? Look.Dim : Look.Red));
-            var txt = Look.Text(items[i], 10.5, i == items.Length - 1 ? Look.Dim : Look.Ink);
-            row.Children.Add(txt);
-            collectorRows.Children.Add(row);
-        }
-        policiesStack.Children.Add(new Border
+        _collectorRows = new StackPanel();
+        RebuildCollectorRows();
+        _policiesCard = new Border
         {
             BorderBrush = Look.Edge,
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(14),
             Padding = new Thickness(16, 14, 16, 14),
-            Child = collectorRows
-        });
+            Child = _collectorRows
+        };
+        policiesStack.Children.Add(_policiesCard);
 
         var opsRow = new WrapPanel { Margin = new Thickness(0, 16, 0, 0) };
         var compactBtn = Look.Button("COMPACT DB", () => OnCompactClick(null, new RoutedEventArgs()), radius: 12);
@@ -315,6 +330,7 @@ internal sealed class ControlWindow : Window
         sleepGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
 
         var vetoes = Look.Text("HARD VETOES  ·  ACTIVE  ·  PINNED  ·  AUDIO  ·  DIRTY FORM  ·  CHALLENGE", 9.5, Look.Dim);
+        _vetoesText = vetoes;
         vetoes.Margin = new Thickness(2, 0, 0, 12);
         Grid.SetRow(vetoes, 0);
         sleepGrid.Children.Add(vetoes);
@@ -333,7 +349,8 @@ internal sealed class ControlWindow : Window
         sleepBar.Children.Add(protectBtn);
 
         _discardDomainBox = BuildMonoInput("docs.example.com");
-        sleepBar.Children.Add(WrapInput(_discardDomainBox));
+        _discardWrap = WrapInput(_discardDomainBox);
+        sleepBar.Children.Add(_discardWrap);
         Grid.SetRow(sleepBar, 1);
         sleepGrid.Children.Add(sleepBar);
 
@@ -347,6 +364,7 @@ internal sealed class ControlWindow : Window
         };
         _discardList.Resources[typeof(ScrollBar)] = scrollStyle;
         var sleepCard = new Border { BorderBrush = Look.Edge, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(14), Padding = new Thickness(4), Child = _discardList };
+        _sleepCard = sleepCard;
         Grid.SetRow(sleepCard, 2);
         sleepGrid.Children.Add(sleepCard);
         _tabs.Items.Add(new TabItem { Header = "SLEEP", Content = sleepGrid });
@@ -371,12 +389,14 @@ internal sealed class ControlWindow : Window
 
         _iaTargetBox = BuildMonoInput("target.example");
         var targetWrap = WrapInput(_iaTargetBox);
+        _targetWrap = targetWrap;
         targetWrap.Margin = new Thickness(0, 0, 6, 0);
         Grid.SetColumn(targetWrap, 1);
         iaInputs.Children.Add(targetWrap);
 
         _iaValueBox = BuildMonoInput("{\"group\":\"dev\"}");
         var valueWrap = WrapInput(_iaValueBox);
+        _valueWrap = valueWrap;
         valueWrap.Margin = new Thickness(0, 0, 6, 0);
         Grid.SetColumn(valueWrap, 2);
         iaInputs.Children.Add(valueWrap);
@@ -398,6 +418,7 @@ internal sealed class ControlWindow : Window
         };
         _iaList.Resources[typeof(ScrollBar)] = scrollStyle;
         var iaCard = new Border { BorderBrush = Look.Edge, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(14), Padding = new Thickness(4), Child = _iaList };
+        _iaCard = iaCard;
         Grid.SetRow(iaCard, 1);
         rulesGrid.Children.Add(iaCard);
 
@@ -418,16 +439,17 @@ internal sealed class ControlWindow : Window
         _actionStatus.TextWrapping = TextWrapping.Wrap;
         footerStack.Children.Add(_actionStatus);
         var disclaimer = Look.Text("LOCAL SQLITE3MC  ·  DPAPI  ·  UNLOADS ON CLOSE", 9, Look.Dim);
+        _disclaimerText = disclaimer;
         disclaimer.Margin = new Thickness(0, 3, 0, 0);
         disclaimer.TextWrapping = TextWrapping.Wrap;
         footerStack.Children.Add(disclaimer);
         Grid.SetRow(footerStack, 3);
         root.Children.Add(footerStack);
 
-        var shell = Look.Panel(28);
-        shell.Padding = new Thickness(22, 18, 22, 16);
-        shell.Child = root;
-        Content = shell;
+        _shell = Look.Panel(28);
+        _shell.Padding = new Thickness(22, 18, 22, 16);
+        _shell.Child = root;
+        Content = _shell;
 
         UpdateNavPillStyles();
         UpdatePrimitivePillStyles();
@@ -442,23 +464,87 @@ internal sealed class ControlWindow : Window
     {
         _searchBox.Text = query;
         OnSearchClick(null, new RoutedEventArgs());
+        RefreshNowSyncForTests();
     }
 
-    internal void ClearSearch() => OnClearSearchClick(null, new RoutedEventArgs());
-    internal void TriggerPauseToggle() => OnPauseClick(null, new RoutedEventArgs());
-    internal void TriggerCompact() => OnCompactClick(null, new RoutedEventArgs());
+    internal void ClearSearch() { OnClearSearchClick(null, new RoutedEventArgs()); RefreshNowSyncForTests(); }
+    internal void TriggerPauseToggle() { OnPauseClick(null, new RoutedEventArgs()); RefreshNowSyncForTests(); }
+    internal void TriggerCompact() { OnCompactClick(null, new RoutedEventArgs()); RefreshNowSyncForTests(); }
     internal void TriggerExportHandoff() => OnExportHandoffClick(null, new RoutedEventArgs());
     internal void TriggerRegisterBridge() => OnRegisterBridgeClick(null, new RoutedEventArgs());
-    internal void TriggerProtectDomain(string domain) { _discardDomainBox.Text = domain; OnProtectDomainClick(null, new RoutedEventArgs()); }
-    internal void TriggerAllowDomain(string domain) { _discardDomainBox.Text = domain; OnAllowDomainClick(null, new RoutedEventArgs()); }
-    internal void TriggerAddIaRule(string primitive, string target, string valueJson) { SelectPrimitive(primitive); _iaTargetBox.Text = target; _iaValueBox.Text = valueJson; OnAddRuleClick(null, new RoutedEventArgs()); }
-    internal void TriggerDeleteSelectedIaRule() => OnDeleteRuleClick(null, new RoutedEventArgs());
-    internal void TriggerDeleteSelectedFeedItem() => OnDeleteSelectedClick(null, new RoutedEventArgs());
-    internal void TriggerWipe() => OnWipeClick(null, new RoutedEventArgs());
+    internal void TriggerProtectDomain(string domain) { _discardDomainBox.Text = domain; OnProtectDomainClick(null, new RoutedEventArgs()); RefreshNowSyncForTests(); }
+    internal void TriggerAllowDomain(string domain) { _discardDomainBox.Text = domain; OnAllowDomainClick(null, new RoutedEventArgs()); RefreshNowSyncForTests(); }
+    internal void TriggerAddIaRule(string primitive, string target, string valueJson) { SelectPrimitive(primitive); _iaTargetBox.Text = target; _iaValueBox.Text = valueJson; OnAddRuleClick(null, new RoutedEventArgs()); RefreshNowSyncForTests(); }
+    internal void TriggerDeleteSelectedIaRule() { OnDeleteRuleClick(null, new RoutedEventArgs()); RefreshNowSyncForTests(); }
+    internal void TriggerDeleteSelectedFeedItem() { OnDeleteSelectedClick(null, new RoutedEventArgs()); RefreshNowSyncForTests(); }
+    internal void TriggerWipe() { OnWipeClick(null, new RoutedEventArgs()); RefreshNowSyncForTests(); }
     internal void SelectFirstFeedItem() { if (_feedList.Items.Count > 0) _feedList.SelectedIndex = 0; }
     internal void SelectFirstIaRule() { if (_iaList.Items.Count > 0) _iaList.SelectedIndex = 0; }
     internal void SelectFirstDiscardDomain() { if (_discardList.Items.Count > 0) _discardList.SelectedIndex = 0; }
-    internal void ForceRefresh() => RefreshNow();
+    internal void ForceRefresh() => RefreshNowSyncForTests();
+    internal void TriggerAsyncRefreshForTests() => RefreshNow();
+    internal Brush ShellBackgroundBrush => _shell.Background;
+
+    /// <summary>Live re-theming hook invoked by BoardWindow.Keep() when the DeskShelf theme changes.</summary>
+    public void RefreshTheme()
+    {
+        if (_closed) return;
+        if (!Dispatcher.CheckAccess()) { Dispatcher.BeginInvoke(RefreshTheme); return; }
+        _shell.Background = Look.Surface;
+        _shell.BorderBrush = Look.Edge;
+        _navTrack.BorderBrush = Look.Edge;
+        _feedCard.BorderBrush = Look.Edge;
+        _policiesCard.BorderBrush = Look.Edge;
+        _sleepCard.BorderBrush = Look.Edge;
+        _iaCard.BorderBrush = Look.Edge;
+        foreach (var wrap in new[] { _searchWrap, _discardWrap, _targetWrap, _valueWrap })
+            wrap.Background = Look.Hover;
+        foreach (var tb in new[] { _searchBox, _discardDomainBox, _iaTargetBox, _iaValueBox })
+        {
+            tb.Foreground = Look.Ink;
+            tb.CaretBrush = Look.Ink;
+        }
+        _titleText.Foreground = Look.Ink;
+        _metaText.Foreground = Look.Dim;
+        _actionStatus.Foreground = Look.Ink;
+        _disclaimerText.Foreground = Look.Dim;
+        _feedEmptyText.Foreground = Look.Dim;
+        _collectorsStatusText.Foreground = Look.Dim;
+        _vetoesText.Foreground = Look.Dim;
+        _dotText.Foreground = (_ring?.IsPaused ?? false) ? Look.Dim : Look.Red;
+        _pauseBtn.Content = Look.Text((_ring?.IsPaused ?? false) ? "RESUME" : "PAUSE", 10, Look.Ink);
+        _wipeBtn.Content = Look.Text("WIPE", 10, Look.Red);
+        _closeBtn.Content = Look.Text("×", 10, Look.Ink);
+        Foreground = Look.Ink;
+        UpdateNavPillStyles();
+        UpdatePrimitivePillStyles();
+        RebuildCollectorRows();
+    }
+
+    private void RebuildCollectorRows()
+    {
+        _collectorRows.Children.Clear();
+        var states = _runtime?.CollectorStates ?? new[]
+        {
+            new CollectorStatus("WINEVENT HOOK", false, "standalone mode"),
+            new CollectorStatus("STAGE 3 LOCAL AI", false, "OFF · ONNX runtime not bundled")
+        };
+        for (var i = 0; i < states.Count; i++)
+        {
+            var st = states[i];
+            var row = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, i == 0 ? 0 : 8, 0, 0) };
+            row.Children.Add(Look.Text(st.Active ? "●  " : "○  ", 9, st.Active ? Look.Red : Look.Dim));
+            row.Children.Add(Look.Text($"{st.Name}  ·  {st.Detail}", 10.5, st.Active ? Look.Ink : Look.Dim));
+            _collectorRows.Children.Add(row);
+        }
+        if (!string.IsNullOrEmpty(_runtime?.StartupError))
+        {
+            var errRow = Look.Text($"STARTUP NOTE: {_runtime.StartupError}", 9.5, Look.Red);
+            errRow.Margin = new Thickness(0, 10, 0, 0);
+            errRow.TextWrapping = TextWrapping.Wrap;
+            _collectorRows.Children.Add(errRow);
+        }
+    }
 
     private void CyclePrimitive()
     {
@@ -581,8 +667,8 @@ internal sealed class ControlWindow : Window
             var recent = _db.GetRecentFeed(20).Select(f => new HandoffSnapshot(f.Title, f.CanonicalKey, f.Anchors));
             var json = HandoffExporter.BuildContextNowJson(
                 activeEpisodeLabel: _ring?.IsPaused == true ? "Paused" : "Active Workspace",
-                activeRepoRoot: null,
-                activeGitBranch: null,
+                activeRepoRoot: _runtime?.ActiveRepoRoot,
+                activeGitBranch: _runtime?.ActiveGitBranch,
                 recentItems: recent,
                 generatedAtUnixSec: DateTimeOffset.UtcNow.ToUnixTimeSeconds());
             File.WriteAllText(outPath, json, new System.Text.UTF8Encoding(false));
@@ -611,15 +697,7 @@ internal sealed class ControlWindow : Window
             var appDir = string.IsNullOrEmpty(selfPath) ? AppContext.BaseDirectory : Path.GetDirectoryName(Path.GetFullPath(selfPath))!;
             var hostExe = NativeMessagingInstaller.ResolvePreferredHostExe(appDir);
             var manifestDir = Path.Combine(Paths.Data, "deskspace");
-            var extId = new string('a', 32);
-            var extManifestPath = Path.Combine(appDir, "browser", "manifest.json");
-            if (File.Exists(extManifestPath))
-            {
-                using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(extManifestPath));
-                if (doc.RootElement.TryGetProperty("key", out var keyEl) && keyEl.GetString() is { Length: > 0 } key)
-                    extId = NativeMessagingInstaller.ComputeExtensionId(key);
-            }
-            var manifestPath = NativeMessagingInstaller.WriteHostManifest(manifestDir, hostExe, new[] { extId });
+            var manifestPath = NativeMessagingInstaller.WriteHostManifest(manifestDir, hostExe, new[] { NativeMessagingInstaller.OfficialExtensionId });
             NativeMessagingInstaller.RegisterAllBrowsers(manifestPath);
             var msg = $"Registered HKCU Native Messaging -> {Path.GetFileName(hostExe)}";
             _collectorsStatusText.Text = msg.ToUpperInvariant();
@@ -681,55 +759,126 @@ internal sealed class ControlWindow : Window
 
     private void OnRefreshTick(object? sender, EventArgs e) => RefreshNow();
 
+    private void RefreshNowSyncForTests()
+    {
+        if (_closed) return;
+        var snap = LoadSnapshot(_activeQuery);
+        ApplySnapshot(snap);
+    }
+
+    private sealed record UiSnapshot(bool Paused, double DbMb, double WsMb, List<DeskShelf.Context.FeedEntry> Feed, List<IaRuleItem> IaRules, List<DiscardDomainItem> DiscardDomains);
+
+    private UiSnapshot LoadSnapshot(string activeQuery)
+    {
+        var paused = _ring?.IsPaused ?? false;
+        var dbMb = (_db?.DbSizeBytes() ?? 0) / (1024.0 * 1024.0);
+        var wsMb = Process.GetCurrentProcess().PrivateMemorySize64 / (1024.0 * 1024.0);
+        var feed = new List<DeskShelf.Context.FeedEntry>();
+        var iaList = new List<IaRuleItem>();
+        var discardList = new List<DiscardDomainItem>();
+
+        if (_db is not null)
+        {
+            try
+            {
+                if (activeQuery.Length > 0)
+                {
+                    foreach (var hit in _db.SearchFts(activeQuery, 100))
+                        feed.Add(new DeskShelf.Context.FeedEntry(hit.EntityId, 0, "fts", "fts5", hit.Title, hit.CanonicalKey, $"bm25={hit.Bm25:F2}"));
+                }
+                else if (!paused)
+                {
+                    feed.AddRange(_db.GetRecentFeed(200));
+                }
+                if (_iaStore is not null)
+                {
+                    foreach (var r in _iaStore.ActiveRules())
+                    {
+                        iaList.Add(new IaRuleItem(r.Primitive, r.TargetKey, r.ValueJson, r.Rev));
+                        if (r.Primitive == IaPrimitive.Partition && IsAutoDiscardDisabled(r.ValueJson))
+                            discardList.Add(new DiscardDomainItem(r.TargetKey, Protected: true));
+                    }
+                }
+            }
+            catch { }
+        }
+        return new UiSnapshot(paused, dbMb, wsMb, feed, iaList, discardList);
+    }
+
+    private void ApplySnapshot(UiSnapshot s)
+    {
+        if (_closed) return;
+        _pauseBtn.Content = Look.Text(s.Paused ? "RESUME" : "PAUSE", 10, Look.Ink);
+        _dotText.Text = s.Paused ? "  ○" : "  ●";
+        _dotText.Foreground = s.Paused ? Look.Dim : Look.Red;
+        _metaText.Text = s.Paused
+            ? $"PAUSED  ·  0 WRITES  ·  DB {s.DbMb:F2} MB"
+            : $"ACTIVE  ·  DB {s.DbMb:F2} / 50 MB  ·  MEM {s.WsMb:F0} MB  ·  LOCAL";
+
+        _feedItems.Clear();
+        foreach (var item in s.Feed) _feedItems.Add(item);
+        _feedEmptyText.Visibility = _feedItems.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+
+        _iaItems.Clear();
+        foreach (var r in s.IaRules) _iaItems.Add(r);
+        _discardItems.Clear();
+        foreach (var d in s.DiscardDomains) _discardItems.Add(d);
+        RebuildCollectorRows();
+    }
+
+    private static bool IsAutoDiscardDisabled(string json)
+    {
+        try
+        {
+            using var doc = System.Text.Json.JsonDocument.Parse(json);
+            return doc.RootElement.ValueKind == System.Text.Json.JsonValueKind.Object &&
+                   doc.RootElement.TryGetProperty("auto_discard", out var prop) &&
+                   prop.ValueKind == System.Text.Json.JsonValueKind.False;
+        }
+        catch { return false; }
+    }
+
+    /// <summary>Executes SQLite reads off the WPF UI thread so lock contention never stalls UI frames (P-RT-6).</summary>
     private void RefreshNow()
     {
         if (_closed) return;
-        var paused = _ring?.IsPaused ?? false;
-        _pauseBtn.Content = Look.Text(paused ? "RESUME" : "PAUSE", 10, Look.Ink);
-        _dotText.Text = paused ? "  ○" : "  ●";
-        _dotText.Foreground = paused ? Look.Dim : Look.Red;
-
-        var dbMb = (_db?.DbSizeBytes() ?? 0) / (1024.0 * 1024.0);
-        var wsMb = Process.GetCurrentProcess().PrivateMemorySize64 / (1024.0 * 1024.0);
-        _metaText.Text = paused
-            ? $"PAUSED  ·  0 WRITES  ·  DB {dbMb:F2} MB"
-            : $"ACTIVE  ·  DB {dbMb:F2} / 50 MB  ·  MEM {wsMb:F0} MB  ·  LOCAL";
-
-        if (_db is null) return;
-        try
+        if (!Dispatcher.CheckAccess()) { Dispatcher.BeginInvoke(RefreshNow); return; }
+        if (Interlocked.Exchange(ref _refreshRunning, 1) != 0)
         {
-            _feedItems.Clear();
-            if (_activeQuery.Length > 0)
-            {
-                foreach (var hit in _db.SearchFts(_activeQuery, 100))
-                    _feedItems.Add(new DeskShelf.Context.FeedEntry(hit.EntityId, 0, "fts", "fts5", hit.Title, hit.CanonicalKey, $"bm25={hit.Bm25:F2}"));
-            }
-            else if (!paused)
-            {
-                foreach (var item in _db.GetRecentFeed(200))
-                    _feedItems.Add(item);
-            }
-            _feedEmptyText.Visibility = _feedItems.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-
-            if (_iaStore is not null)
-            {
-                var rules = _iaStore.ActiveRules();
-                _iaItems.Clear();
-                _discardItems.Clear();
-                foreach (var r in rules)
-                {
-                    _iaItems.Add(new IaRuleItem(r.Primitive, r.TargetKey, r.ValueJson, r.Rev));
-                    if (r.Primitive == IaPrimitive.Partition && r.ValueJson.Contains("false", StringComparison.OrdinalIgnoreCase))
-                        _discardItems.Add(new DiscardDomainItem(r.TargetKey, Protected: true));
-                }
-            }
+            Interlocked.Exchange(ref _refreshDirty, 1);
+            return;
         }
-        catch { }
+        var query = _activeQuery;
+        var cts = new CancellationTokenSource();
+        var prev = Interlocked.Exchange(ref _refreshCts, cts);
+        try { prev?.Cancel(); prev?.Dispose(); } catch { }
+        var token = cts.Token;
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                if (token.IsCancellationRequested || _closed) return;
+                var snap = LoadSnapshot(query);
+                if (token.IsCancellationRequested || _closed) return;
+                Dispatcher.BeginInvoke(DispatcherPriority.Background, () =>
+                {
+                    if (!token.IsCancellationRequested && !_closed) ApplySnapshot(snap);
+                });
+            }
+            catch { }
+            finally
+            {
+                Interlocked.Exchange(ref _refreshRunning, 0);
+                if (!_closed && Interlocked.Exchange(ref _refreshDirty, 0) != 0)
+                    Dispatcher.BeginInvoke(RefreshNow);
+            }
+        }, token);
     }
 
     protected override void OnClosed(EventArgs e)
     {
         _closed = true;
+        try { _refreshCts?.Cancel(); _refreshCts?.Dispose(); } catch { }
         _refreshTimer.Stop();
         _refreshTimer.Tick -= OnRefreshTick;
         _header.MouseLeftButtonDown -= OnHeaderDrag;

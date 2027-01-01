@@ -80,14 +80,17 @@ internal sealed class EventRingBuffer : IDisposable
         var pEpoch = Volatile.Read(ref _pauseEpoch);
         var wEpoch = Volatile.Read(ref _wipeEpoch);
 
-        // Scrub full inputs BEFORE truncation (F-S106, F-C03: URLs also pass Stage B/C inside ScrubUrl).
+        // Scrub full inputs BEFORE truncation (F-S106, F-C03, RT1-#6: also scrub domainOrExe & projectHint).
         var scrubbedKey = kind == EntityKind.Url ? SecretScrubber.ScrubUrl(canonicalKey) : SecretScrubber.ScrubText(canonicalKey);
         var scrubbedTitle = SecretScrubber.ScrubText(title);
+        var scrubbedDomain = SecretScrubber.ScrubText(domainOrExe);
+        var scrubbedProject = projectHint is null ? null : SecretScrubber.ScrubText(projectHint);
         var scrubbedAnchors = anchors is null ? null : SecretScrubber.ScrubText(anchors);
         var scrubbedExcerpt = excerpt is null ? null : SecretScrubber.ScrubText(excerpt);
         var scrubbedKeywords = keywordsCsv is null ? null : SecretScrubber.ScrubText(keywordsCsv);
         var scrubbedPrefix = prefixCtx is null ? null : SecretScrubber.ScrubText(prefixCtx);
 
+        var scrubbedOpener = SecretScrubber.ScrubText(openerType);
         // Re-check Pause/Wipe immediately before enqueue (F-S108).
         if (IsPaused || Volatile.Read(ref _pauseEpoch) != pEpoch || Volatile.Read(ref _wipeEpoch) != wEpoch)
             return false;
@@ -97,13 +100,13 @@ internal sealed class EventRingBuffer : IDisposable
             kind,
             TextBounds.Clip(scrubbedKey, TextBounds.CanonicalKeyMax),
             TextBounds.Clip(scrubbedTitle, TextBounds.TitleMax),
-            TextBounds.Clip(domainOrExe, TextBounds.DomainOrExeMax),
-            openerType,
+            TextBounds.Clip(scrubbedDomain, TextBounds.DomainOrExeMax),
+            TextBounds.Clip(scrubbedOpener, 64),
             source,
             scrubbedAnchors is null ? null : TextBounds.Clip(scrubbedAnchors, TextBounds.AnchorsMax),
             scrubbedExcerpt is null ? null : TextBounds.Clip(scrubbedExcerpt, TextBounds.ExcerptMax),
             scrubbedKeywords is null ? null : TextBounds.Clip(scrubbedKeywords, TextBounds.KeywordsCsvMax),
-            projectHint is null ? null : TextBounds.Clip(projectHint, TextBounds.ProjectHintMax),
+            scrubbedProject is null ? null : TextBounds.Clip(scrubbedProject, TextBounds.ProjectHintMax),
             scrubbedPrefix is null ? null : TextBounds.Clip(scrubbedPrefix, TextBounds.PrefixCtxMax),
             pEpoch,
             wEpoch);
@@ -187,13 +190,19 @@ internal sealed class EventRingBuffer : IDisposable
                 if (_deletedKeysPending.Contains(ev.CanonicalKey)) continue;
                 filtered.Add(ev);
             }
-            if (Volatile.Read(ref _deleteEpoch) > 0) _deletedKeysPending.Clear();
-            if (filtered.Count == 0) return 0;
+            if (filtered.Count == 0)
+            {
+                if (Volatile.Read(ref _deleteEpoch) > 0) _deletedKeysPending.Clear();
+                return 0;
+            }
 
             _db.FlushBatch(filtered, ev =>
                 !IsPaused &&
                 ev.PauseEpoch == Volatile.Read(ref _pauseEpoch) &&
                 ev.WipeEpoch == Volatile.Read(ref _wipeEpoch));
+
+            // Clear pending delete suppressions strictly AFTER FlushBatch commits cleanly (P-RT-6).
+            if (Volatile.Read(ref _deleteEpoch) > 0) _deletedKeysPending.Clear();
 
             Interlocked.Increment(ref _flushTxCount);
             Volatile.Write(ref _lastFlushUnixSec, DateTimeOffset.UtcNow.ToUnixTimeSeconds());

@@ -343,10 +343,11 @@ try {
   consoleErrors = []; exceptions = [];
   const xssDomain = encodeURIComponent('<img src=x onerror=window.__xss=1>');
   const badTarget = encodeURIComponent('javascript:window.__xss=2');
-  await waitLoad(`http://127.0.0.1:${port}/focus.html?domain=${xssDomain}&target=${badTarget}`);
+  await waitLoad(`http://127.0.0.1:${port}/focus.html?domain=${xssDomain}#target=${badTarget}`);
   assert.equal(await evalJs(`window.__xss`), undefined, 'Focus Shield XSS executed!');
   const rationale = await evalJs(`document.getElementById('rationale').textContent`);
-  assert.ok(rationale.includes('<img src=x'), 'Expected inert textContent rendering');
+  assert.ok(!rationale.includes('<img'), 'Untrusted domain must not be echoed in rationale!');
+  assert.match(rationale, /Focus Shield is active/i, 'Expected neutral rationale for non-blocklisted domain');
 
   await clickCenter('#btn-peek');
   await new Promise((r) => setTimeout(r, 80));

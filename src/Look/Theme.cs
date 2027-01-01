@@ -54,7 +54,12 @@ public sealed record Theme
             accent = NormalizeHex(Accent, "#D71921"),
             surface = NormalizeHex(Tile, "#0B0B0C"),
             text = NormalizeHex(Ink, "#F4F4F4"),
+            back1 = NormalizeHex(Back1, "#232326"),
+            back2 = NormalizeHex(Back2, "#070708"),
+            taskbar = NormalizeHex(Bar, "#0B0B0C"),
+            is_light = IsLight,
             pattern = pat,
+            source_pattern = Pattern,
             glass_clearness = Math.Clamp(Glass, 0.0, 1.0),
             recolor_icons = Recolor,
             updated_at_utc = DateTimeOffset.UtcNow.ToString("O")

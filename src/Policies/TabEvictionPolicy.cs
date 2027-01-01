@@ -99,16 +99,16 @@ internal sealed class TabEvictionPolicy
         }
     }
 
-    public void Update(ReadOnlySpan<double> x, double reactivated01, string domain, double elapsedMinutesSinceSleep = CensoringHorizonMinutes)
+    public bool Update(ReadOnlySpan<double> x, double reactivated01, string domain, double elapsedMinutesSinceSleep = CensoringHorizonMinutes)
     {
         if (x.Length != _dim) throw new ArgumentException($"Expected feature dim {_dim}.", nameof(x));
-        if (!double.IsFinite(reactivated01) || !double.IsFinite(elapsedMinutesSinceSleep)) return;
+        if (!double.IsFinite(reactivated01) || !double.IsFinite(elapsedMinutesSinceSleep)) return false;
         for (var i = 0; i < _dim; i++)
-            if (!double.IsFinite(x[i])) return;
+            if (!double.IsFinite(x[i])) return false;
 
         // Chapelle delayed-feedback guard: negative labels count only after censoring horizon H.
         var y = Math.Clamp(reactivated01, 0.0, 1.0);
-        if (y < 0.5 && elapsedMinutesSinceSleep < CensoringHorizonMinutes) return;
+        if (y < 0.5 && elapsedMinutesSinceSleep < CensoringHorizonMinutes) return false;
 
         lock (_gate)
         {
@@ -134,6 +134,7 @@ internal sealed class TabEvictionPolicy
                 _groupPriors[domain] = (prev.Hits + y, prev.Total + 1.0);
             }
         }
+        return true;
     }
 
     public double GetGroupPrior(string domain)
@@ -217,5 +218,113 @@ internal sealed class TabEvictionPolicy
             x[i] = sum / l[i * n + i];
         }
         return x;
+    }
+
+    public const int StateVersion = 1;
+
+    private sealed record PolicyStateDto(int Version, int Dim, double Gamma, double Lambda, double[] V, double[] VTilde, double[] B, Dictionary<string, double[]> Priors);
+
+    public void Reset()
+    {
+        lock (_gate)
+        {
+            Array.Clear(_v);
+            Array.Clear(_vTilde);
+            Array.Clear(_b);
+            for (var i = 0; i < _dim; i++)
+            {
+                _v[i * _dim + i] = _lambda;
+                _vTilde[i * _dim + i] = _lambda;
+            }
+            _groupPriors.Clear();
+        }
+    }
+
+    public byte[] ExportState()
+    {
+        lock (_gate)
+        {
+            var priors = new Dictionary<string, double[]>(_groupPriors.Count, StringComparer.OrdinalIgnoreCase);
+            foreach (var (k, (hits, total)) in _groupPriors) priors[k] = new[] { hits, total };
+            var dto = new PolicyStateDto(StateVersion, _dim, _gamma, _lambda, (double[])_v.Clone(), (double[])_vTilde.Clone(), (double[])_b.Clone(), priors);
+            return System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(dto);
+        }
+    }
+
+    /// <summary>Validates version, dimensions, finiteness, and positive diagonals before mutating live state (P-RT-1).</summary>
+    public bool TryImportState(ReadOnlySpan<byte> blob)
+    {
+        try
+        {
+            var dto = System.Text.Json.JsonSerializer.Deserialize<PolicyStateDto>(blob);
+            if (dto is null || dto.Version != StateVersion || dto.Dim != _dim) return false;
+            if (dto.V is null || dto.VTilde is null || dto.B is null) return false;
+            var n2 = _dim * _dim;
+            if (dto.V.Length != n2 || dto.VTilde.Length != n2 || dto.B.Length != _dim) return false;
+            if (!AllFinite(dto.V) || !AllFinite(dto.VTilde) || !AllFinite(dto.B)) return false;
+            for (var i = 0; i < _dim; i++)
+            {
+                if (dto.V[i * _dim + i] <= 0.0 || dto.VTilde[i * _dim + i] <= 0.0) return false;
+                for (var j = i + 1; j < _dim; j++)
+                {
+                    if (Math.Abs(dto.V[i * _dim + j] - dto.V[j * _dim + i]) > 1e-6) return false;
+                    if (Math.Abs(dto.VTilde[i * _dim + j] - dto.VTilde[j * _dim + i]) > 1e-6) return false;
+                }
+            }
+            if (!IsStrictlyPositiveDefinite(dto.V, _dim) || !IsStrictlyPositiveDefinite(dto.VTilde, _dim))
+                return false;
+
+            var priors = new Dictionary<string, (double Hits, double Total)>(StringComparer.OrdinalIgnoreCase);
+            if (dto.Priors is not null)
+            {
+                foreach (var (k, pair) in dto.Priors)
+                {
+                    if (pair is null || pair.Length != 2 || !double.IsFinite(pair[0]) || !double.IsFinite(pair[1]) || pair[1] < 0)
+                        return false;
+                    priors[k] = (pair[0], pair[1]);
+                }
+            }
+
+            lock (_gate)
+            {
+                Array.Copy(dto.V, _v, n2);
+                Array.Copy(dto.VTilde, _vTilde, n2);
+                Array.Copy(dto.B, _b, _dim);
+                _groupPriors.Clear();
+                foreach (var (k, v) in priors) _groupPriors[k] = v;
+            }
+            return true;
+        }
+        catch { return false; }
+    }
+
+    private static bool AllFinite(double[] arr)
+    {
+        for (var i = 0; i < arr.Length; i++)
+            if (!double.IsFinite(arr[i])) return false;
+        return true;
+    }
+
+    private static bool IsStrictlyPositiveDefinite(double[] a, int n)
+    {
+        var l = new double[n * n];
+        for (var i = 0; i < n; i++)
+        {
+            for (var j = 0; j <= i; j++)
+            {
+                var sum = a[i * n + j];
+                for (var k = 0; k < j; k++) sum -= l[i * n + k] * l[j * n + k];
+                if (i == j)
+                {
+                    if (!double.IsFinite(sum) || sum <= 1e-12) return false;
+                    l[i * n + j] = Math.Sqrt(sum);
+                }
+                else
+                {
+                    l[i * n + j] = sum / l[j * n + j];
+                }
+            }
+        }
+        return true;
     }
 }

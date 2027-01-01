@@ -2,7 +2,7 @@ name: build
 
 on:
   push:
-    branches: [main]
+    branches: [main, deskspace-v3]
     tags: ["v*"]
   pull_request:
 
@@ -10,7 +10,6 @@ permissions:
   contents: read
 
 jobs:
-  # Each kind of processor is built and tried on a real one of its kind.
   build:
     strategy:
       fail-fast: false
@@ -26,8 +25,23 @@ jobs:
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           dotnet-version: 10.0.x
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
 
-      - name: Self test
+      - name: Track U Static & Browser Checks
+        shell: pwsh
+        run: |
+          node browser/verify-track-u.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: DeskSpace Unit, Fault-Injection & Installer Lifecycle Tests
+        shell: pwsh
+        run: |
+          dotnet test tests/DeskSpace.Tests/DeskSpace.Tests.csproj --logger "console;verbosity=normal"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: DeskShelf Core Self-Test
         shell: pwsh
         run: |
           dotnet publish -c Release -r win-${{ matrix.arch }} -p:SelfTest=true -o selftest/next
@@ -37,26 +51,52 @@ jobs:
           Get-Content selftest/results/selftest.txt
           if (-not (Select-String -Path selftest/results/selftest.txt -SimpleMatch -CaseSensitive 'ALL PASSED')) { exit 1 }
 
-      - name: Build the file that is released, and try that exact file
+      - name: Build Release Binaries (DeskShelf.exe + NativeAOT DeskSpaceHost.exe)
         shell: pwsh
         env:
           REF: ${{ github.ref }}
         run: |
-          $version = if ($env:REF -match '^refs/tags/v(\d+\.\d+\.\d+)$') { $Matches[1] } else { '0.0.0' }
+          $version = if ($env:REF -match '^refs/tags/v(\d+\.\d+\.\d+)$') { $Matches[1] } else { '3.0.0' }
           dotnet publish -c Release -r win-${{ matrix.arch }} -p:Version=$version -p:DebugType=none -o out
-          if ($LASTEXITCODE -ne 0) { throw 'the release build failed' }
-          $exe = "DeskShelf-$version-win-${{ matrix.arch }}.exe"
-          New-Item -ItemType Directory release | Out-Null
-          Copy-Item out/DeskShelf.exe "release/$exe"
-          $check = Start-Process "release/$exe" -ArgumentList '--check', "`"$PWD/check.txt`"" -PassThru
-          if (-not $check.WaitForExit(120000)) { $check.Kill(); throw 'the released file did not finish its check' }
-          if ($check.ExitCode -ne 0) { throw "the released file failed its check ($($check.ExitCode))" }
+          if ($LASTEXITCODE -ne 0) { throw 'DeskShelf release build failed' }
+          dotnet publish host/DeskSpaceHost/DeskSpaceHost.csproj -c Release -r win-${{ matrix.arch }} -p:Version=$version -p:DebugType=none -o out
+          if ($LASTEXITCODE -ne 0) { throw 'DeskSpaceHost NativeAOT build failed' }
+          New-Item -ItemType Directory release -Force | Out-Null
+          $check = Start-Process out/DeskShelf.exe -ArgumentList '--check', "`"$PWD/check.txt`"" -PassThru
+          if (-not $check.WaitForExit(120000)) { $check.Kill(); throw 'release --check timed out' }
+          if ($check.ExitCode -ne 0) { throw "release --check failed ($($check.ExitCode))" }
           Get-Content check.txt
+          $smoke = Start-Process out/DeskShelf.exe -ArgumentList '--deskspace-smoke', "`"$PWD/smoke.txt`"" -PassThru
+          if (-not $smoke.WaitForExit(120000)) { $smoke.Kill(); throw 'release --deskspace-smoke timed out' }
+          if ($smoke.ExitCode -ne 0) { throw "release --deskspace-smoke failed ($($smoke.ExitCode))" }
+          Get-Content smoke.txt
+          Compress-Archive -Path out/DeskShelf.exe, out/DeskSpaceHost.exe -DestinationPath "release/DeskSpace-$version-win-${{ matrix.arch }}.zip" -Force
+
+      - name: Optional Authenticode Signing (when SIGN_CERT_PFX configured)
+        if: env.SIGN_CERT_PFX != ''
+        shell: pwsh
+        env:
+          SIGN_CERT_PFX: ${{ secrets.SIGN_CERT_PFX }}
+          SIGN_CERT_PASSWORD: ${{ secrets.SIGN_CERT_PASSWORD }}
+        run: |
+          Write-Host 'SIGN_CERT_PFX present — configure signtool step with organization timestamp server before public GA.'
+
+      - name: Package Extension Zip (x64 lane once)
+        if: matrix.arch == 'x64'
+        shell: pwsh
+        env:
+          REF: ${{ github.ref }}
+        run: |
+          $version = if ($env:REF -match '^refs/tags/v(\d+\.\d+\.\d+)$') { $Matches[1] } else { '3.0.0' }
+          New-Item -ItemType Directory ext_stage/shared -Force | Out-Null
+          Copy-Item browser/manifest.json, browser/background.js, browser/extractor.js, browser/newtab.html, browser/newtab.js, browser/focus.html, browser/focus.js, browser/sidepanel.html, browser/sidepanel.js ext_stage/
+          Copy-Item browser/shared/*.js, browser/shared/*.css ext_stage/shared/
+          Compress-Archive -Path ext_stage/* -DestinationPath "release/DeskSpace-Extension-$version.zip" -Force
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-${{ matrix.arch }}
-          path: release/*.exe
+          path: release/*.zip
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
@@ -66,7 +106,6 @@ jobs:
             selftest/results/*.txt
             selftest/results/*.png
 
-  # The only job that may write, and it builds nothing.
   release:
     if: startsWith(github.ref, 'refs/tags/v')
     needs: build
@@ -78,7 +117,7 @@ jobs:
         with:
           pattern: release-*
           merge-multiple: true
-      - name: Publish the release
+      - name: Publish Release
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
@@ -86,7 +125,7 @@ jobs:
           REPO: ${{ github.repository }}
         run: |
           if ($env:TAG -notmatch '^v\d+\.\d+\.\d+$') { throw "not a version tag: $env:TAG" }
-          $files = Get-ChildItem DeskShelf-*.exe
-          if ($files.Count -ne 2) { throw "expected two programs, found $($files.Count)" }
+          $files = Get-ChildItem DeskSpace-*.zip
+          if ($files.Count -lt 3) { throw "expected at least 3 release zips, found $($files.Count)" }
           $files | ForEach-Object { "$((Get-FileHash $_ -Algorithm SHA256).Hash.ToLower())  $($_.Name)" } | Set-Content SHA256SUMS.txt
-          gh release create $env:TAG $files SHA256SUMS.txt --repo $env:REPO --title "DeskShelf $($env:TAG.Substring(1))" --generate-notes
+          gh release create $env:TAG $files SHA256SUMS.txt --repo $env:REPO --title "DeskSpace $($env:TAG.Substring(1))" --generate-notes

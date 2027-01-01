@@ -8,15 +8,18 @@ namespace DeskShelf.Policies;
 /// </summary>
 internal sealed class InitiativeGate
 {
+    private readonly object _gate = new();
     private readonly double _minConfidence;
     private readonly int _dailyNagBudget;
     private readonly double _targetAlpha;
     private double _adaptiveAlpha;
     private int _currentDay;
     private int _nagsToday;
+    private int _labeledCount;
 
-    public double AdaptiveAlpha => _adaptiveAlpha;
-    public int NagsUsedToday => _nagsToday;
+    public double AdaptiveAlpha { get { lock (_gate) return _adaptiveAlpha; } }
+    public int NagsUsedToday { get { lock (_gate) return _nagsToday; } }
+    public int LabeledCount { get { lock (_gate) return _labeledCount; } }
 
     public InitiativeGate(double minConfidence = 0.65, int dailyNagBudget = 8, double targetAlpha = 0.10)
     {
@@ -28,22 +31,26 @@ internal sealed class InitiativeGate
 
     public bool ShouldSurface(double confidence, int dayIndex)
     {
-        if (dayIndex != _currentDay)
+        lock (_gate)
         {
-            _currentDay = dayIndex;
-            _nagsToday = 0;
+            if (dayIndex != _currentDay)
+            {
+                _currentDay = dayIndex;
+                _nagsToday = 0;
+            }
+            if (double.IsNaN(confidence) || confidence < _minConfidence) return false;
+            if (_nagsToday >= _dailyNagBudget) return false;
+            _nagsToday++;
+            return true;
         }
-        if (double.IsNaN(confidence) || confidence < _minConfidence) return false;
-        if (_nagsToday >= _dailyNagBudget) return false;
-        _nagsToday++;
-        return true;
     }
 
     /// <summary>Online adaptive conformal alpha step (Gibbs &amp; Candes / Zaffran AgACI style).</summary>
     public void UpdateCoverage(bool miscovered, double stepSize = 0.02)
     {
         var err = miscovered ? 1.0 : 0.0;
-        _adaptiveAlpha = Math.Clamp(_adaptiveAlpha + stepSize * (_targetAlpha - err), 0.01, 0.50);
+        lock (_gate)
+            _adaptiveAlpha = Math.Clamp(_adaptiveAlpha + stepSize * (_targetAlpha - err), 0.01, 0.50);
     }
 
     public static double BrierScore(ReadOnlySpan<double> probs, ReadOnlySpan<double> labels)
@@ -140,5 +147,47 @@ internal sealed class InitiativeGate
         }
         Array.Sort(means);
         return (means[(int)(0.025 * (resamples - 1))], means[(int)(0.975 * (resamples - 1))]);
+    }
+
+    public const int StateVersion = 1;
+    private sealed record GateStateDto(int Version, double AdaptiveAlpha, int CurrentDay, int NagsToday, int LabeledCount);
+
+    public void RecordObservation() { lock (_gate) _labeledCount++; }
+
+    public void Reset()
+    {
+        lock (_gate)
+        {
+            _adaptiveAlpha = _targetAlpha;
+            _currentDay = 0;
+            _nagsToday = 0;
+            _labeledCount = 0;
+        }
+    }
+
+    public byte[] ExportState()
+    {
+        lock (_gate)
+            return System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new GateStateDto(StateVersion, _adaptiveAlpha, _currentDay, _nagsToday, _labeledCount));
+    }
+
+    public bool TryImportState(ReadOnlySpan<byte> blob)
+    {
+        try
+        {
+            var dto = System.Text.Json.JsonSerializer.Deserialize<GateStateDto>(blob);
+            if (dto is null || dto.Version != StateVersion) return false;
+            if (!double.IsFinite(dto.AdaptiveAlpha) || dto.AdaptiveAlpha < 0.01 || dto.AdaptiveAlpha > 0.50 || dto.NagsToday < 0 || dto.LabeledCount < 0)
+                return false;
+            lock (_gate)
+            {
+                _adaptiveAlpha = dto.AdaptiveAlpha;
+                _currentDay = dto.CurrentDay;
+                _nagsToday = dto.NagsToday;
+                _labeledCount = dto.LabeledCount;
+            }
+            return true;
+        }
+        catch { return false; }
     }
 }

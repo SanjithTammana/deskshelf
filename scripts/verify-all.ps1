@@ -36,6 +36,11 @@ if (-not $SkipSmoke) {
     if (Test-Path $armHost) {
         Write-Host "DeskSpaceHost.exe present ($([math]::Round((Get-Item $armHost).Length / 1MB, 2)) MB) — verified by TIpc01d probe." -ForegroundColor Gray
     }
+    if ((Test-Path $armExe) -and (Test-Path $armHost)) {
+        Write-Host "`n[6/6] Real Unmocked 3-Process MV3 E2E (Brave <-> DeskSpaceHost.exe <-> DeskShelf.exe)..." -ForegroundColor Yellow
+        node (Join-Path $root 'browser\verify-live-e2e.mjs')
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    }
 }
 
 Write-Host "`n=== ALL PROGRAMMATIC VERIFICATION GATES PASSED ===" -ForegroundColor Green

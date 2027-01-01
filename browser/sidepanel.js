@@ -34,11 +34,27 @@ document.getElementById('btn-sync').addEventListener('click', () => {
   });
 });
 
+function scrubPreviewText(raw) {
+  return String(raw || '')
+    .replace(/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g, '[PEM_KEY]')
+    .replace(/\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g, '[AWS_KEY_ID]')
+    .replace(/\b(?:gh[pousr]_[0-9A-Za-z]{12,40}|github_pat_[0-9A-Za-z_]{20,90}|glpat-[0-9A-Za-z_-]{20,64}|hf_[0-9A-Za-z]{20,64})\b/g, '[TOKEN]')
+    .replace(/\b(?:sk-ant-(?:api03|admin01|oat0[12])-[A-Za-z0-9_-]{20,}|sk-(?:proj|svcacct|admin)-[A-Za-z0-9_-]{20,}|sk-[A-Za-z0-9_-]{20,})\b/g, '[API_KEY]')
+    .replace(/\b(?:sk|rk)_(?:live|prod|test)_[0-9A-Za-z]{10,99}\b/g, '[STRIPE_KEY]')
+    .replace(/\b(?:xox[baprs]-[0-9A-Za-z-]{10,}|xapp-[A-Z0-9]-[0-9A-Za-z_-]{20,})\b/g, '[SLACK_TOKEN]')
+    .replace(/\bAIza[0-9A-Za-z_-]{35}\b/g, '[GOOGLE_API_KEY]')
+    .replace(/\b(?:Bearer|Basic)\s+[A-Za-z0-9_\-.+/=]{16,}/gi, '[AUTH_HEADER]')
+    .replace(/\bey[A-Za-z0-9_-]{12,}\.ey[A-Za-z0-9/_-]{12,}\.[A-Za-z0-9/_-]{8,}\b/g, '[JWT]')
+    .replace(/([?&](?:token|access_token|api_key|apikey|secret|sig|signature|auth|password|code)=)[^&#\s]+/gi, '$1[REDACTED]')
+    .replace(/\b\d{3}-\d{2}-\d{4}\b/g, '[SSN]')
+    .replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, '[EMAIL]');
+}
+
 document.getElementById('btn-capture').addEventListener('click', () => {
   const out = document.getElementById('output');
   out.textContent = 'Requesting opt-in ISOLATED-world snapshot…';
   chrome.runtime.sendMessage({ type: 'DS_CAPTURE_ACTIVE_TAB' }, (resp) => {
-    out.textContent = resp?.ok ? JSON.stringify(resp.snapshot, null, 2) : 'Skipped: ' + (resp?.error || 'unknown');
+    out.textContent = resp?.ok ? scrubPreviewText(JSON.stringify(resp.snapshot, null, 2)) : 'Skipped: ' + (resp?.error || 'unknown');
   });
 });
 

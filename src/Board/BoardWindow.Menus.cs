@@ -22,7 +22,9 @@ internal sealed partial class BoardWindow
         foreach (var (text, run) in new (string, Action)[]
         {
             (SearchKey is null ? "Search…" : $"Search…   {SearchKey}", () => Search("")), ("Add page", AddPage),
-            ("Add widget…", ShowGallery), ("Add app…", ShowApps), ("Themes…", ShowThemes), (Editing ? "Done editing" : "Edit layout", () => SetEditing(!Editing)),
+            ("Add widget…", ShowGallery), ("Add app…", ShowApps), ("Themes…", ShowThemes),
+            ("DeskSpace Control…", () => OpenControlRequested?.Invoke()),
+            (Editing ? "Done editing" : "Edit layout", () => SetEditing(!Editing)),
             ("Close DeskShelf (old desktop)", () => Application.Current.Shutdown())
         })
         {
@@ -123,6 +125,7 @@ internal sealed partial class BoardWindow
         Item("Add widget…", ShowGallery);
         Item("Add app…", ShowApps);
         Item("Themes…", ShowThemes);
+        Item("DeskSpace Control…", () => OpenControlRequested?.Invoke());
         Item("Edit screen", () => SetEditing(!Editing), Editing);
         if (ScreensMenu() is { } screens) menu.Items.Add(screens);
         Item("Close DeskShelf", () => Application.Current.Shutdown());

@@ -205,4 +205,45 @@ internal sealed class LazyFtrl
         x = Math.Clamp(x, -20.0, 20.0);
         return 1.0 / (1.0 + Math.Exp(-x));
     }
+
+    public const int StateVersion = 1;
+    private sealed record FtrlStateDto(int Version, Dictionary<string, double[]> Weights);
+
+    public void Reset()
+    {
+        lock (_gate) _weights.Clear();
+    }
+
+    public byte[] ExportState()
+    {
+        lock (_gate)
+        {
+            var map = new Dictionary<string, double[]>(_weights.Count, StringComparer.Ordinal);
+            foreach (var (k, st) in _weights) map[k] = new[] { st.Z, st.N, st.LastDay };
+            return JsonSerializer.SerializeToUtf8Bytes(new FtrlStateDto(StateVersion, map));
+        }
+    }
+
+    public bool TryImportState(ReadOnlySpan<byte> blob)
+    {
+        try
+        {
+            var dto = JsonSerializer.Deserialize<FtrlStateDto>(blob);
+            if (dto is null || dto.Version != StateVersion || dto.Weights is null) return false;
+            var next = new Dictionary<string, FeatureState>(dto.Weights.Count, StringComparer.Ordinal);
+            foreach (var (k, arr) in dto.Weights)
+            {
+                if (arr is null || arr.Length != 3 || !double.IsFinite(arr[0]) || !double.IsFinite(arr[1]) || arr[1] < 0 || !double.IsFinite(arr[2]) || arr[2] < 0 || arr[2] > 100_000)
+                    return false;
+                next[k] = new FeatureState { Z = arr[0], N = arr[1], LastDay = (int)arr[2] };
+            }
+            lock (_gate)
+            {
+                _weights.Clear();
+                foreach (var (k, v) in next) _weights[k] = v;
+            }
+            return true;
+        }
+        catch { return false; }
+    }
 }

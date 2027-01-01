@@ -13,10 +13,12 @@ internal sealed class IAOverrideStore
     public IaOverrideRule SetOverride(string primitive, string targetKey, string valueJson, long? rev = null)
     {
         ValidatePrimitive(primitive);
+        if (rev.HasValue && (rev.Value < 0 || rev.Value >= long.MaxValue - 1))
+            throw new ArgumentOutOfRangeException(nameof(rev), "Revision out of safe range.");
         var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         var existing = _db.GetIaOverrides(includeDeleted: true)
             .FirstOrDefault(r => r.Primitive == primitive && r.TargetKey == targetKey);
-        var nextRev = rev ?? ((existing?.Rev ?? 0) + 1);
+        var nextRev = rev ?? (existing is not null && existing.Rev < long.MaxValue - 1 ? existing.Rev + 1 : 1);
         var rule = new IaOverrideRule(primitive, targetKey, valueJson, nextRev, Deleted: false, now);
         _db.UpsertIaOverride(rule);
         return rule;

@@ -47,7 +47,11 @@ export function parseThemeExport(raw) {
     accent: hex(safe.accent, DEFAULT_THEME.accent),
     surface: hex(safe.surface, DEFAULT_THEME.surface),
     text: hex(safe.text, DEFAULT_THEME.text),
+    back1: hex(safe.back1, ''),
+    back2: hex(safe.back2, ''),
+    taskbar: hex(safe.taskbar, ''),
     pattern,
+    source_pattern: typeof safe.source_pattern === 'string' ? safe.source_pattern.slice(0, 24) : pattern,
     glass_clearness: glass,
     recolor_icons: Boolean(safe.recolor_icons)
   };
@@ -76,6 +80,10 @@ export function applyThemeToDocument(themeInput, doc = globalThis.document) {
   style.setProperty('--ds-border', isLight ? 'rgba(0, 0, 0, 0.12)' : 'rgba(255, 255, 255, 0.10)');
   style.setProperty('--ds-muted', isLight ? '#52525b' : '#a1a1aa');
   style.setProperty('--ds-dot', isLight ? 'rgba(0, 0, 0, 0.10)' : 'rgba(255, 255, 255, 0.09)');
+  if (t.back1) style.setProperty('--ds-back1', t.back1);
+  else style.removeProperty('--ds-back1');
+  if (t.back2) style.setProperty('--ds-back2', t.back2);
+  else style.removeProperty('--ds-back2');
   if (doc.body && doc.body.classList) {
     doc.body.classList.remove('ds-pattern-dots', 'ds-pattern-glow', 'ds-pattern-plain');
     doc.body.classList.add('ds-pattern-' + t.pattern);

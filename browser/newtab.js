@@ -111,6 +111,16 @@ function renderLayout() {
       const badge = document.createElement('span');
       badge.className = 'tile-badge';
       badge.textContent = tileMonogram(tile.title, tile.url);
+      // Local MV3 _favicon/ badge with automatic monogram fallback (zero external network calls).
+      if (globalThis.chrome?.runtime?.id) {
+        const img = document.createElement('img');
+        img.width = 20;
+        img.height = 20;
+        img.alt = '';
+        img.src = chrome.runtime.getURL(`_favicon/?pageUrl=${encodeURIComponent(tile.url)}&size=32`);
+        img.addEventListener('error', () => { img.remove(); badge.textContent = tileMonogram(tile.title, tile.url); });
+        img.addEventListener('load', () => { badge.textContent = ''; badge.appendChild(img); });
+      }
 
       const label = document.createElement('span');
       label.className = 'tile-title';
@@ -240,6 +250,7 @@ document.getElementById('btn-undo').addEventListener('click', async () => {
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area !== 'local') return;
   if (changes[THEME_KEY]) applyThemeToDocument(changes[THEME_KEY].newValue);
+  if (changes.ds_recent_proposals_v1) renderProposals(changes.ds_recent_proposals_v1.newValue || []);
 });
 
 let clockTimer = 0;
@@ -266,4 +277,6 @@ document.addEventListener('visibilitychange', () => {
   if (res[LAYOUT_KEY] && Array.isArray(res[LAYOUT_KEY].tiles)) layout = res[LAYOUT_KEY];
   renderLayout();
   renderProposals(res.ds_recent_proposals_v1 || []);
+  // Silent zero-click desktop sync on New Tab open (respects 30 s offline cooldown; PU.1 never mutates tiles).
+  chrome.runtime.sendMessage({ type: 'DS_BRIDGE_SYNC' }, () => { void chrome.runtime?.lastError; });
 })();

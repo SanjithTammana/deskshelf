@@ -1,0 +1,82 @@
+{
+  "study": "DeskSpace v3 Pre-Registered Multi-Persona & Security Benchmarks",
+  "version": "1.0.0",
+  "registered_utc": "2027-01-01T00:00:00Z",
+  "days_per_persona": 30,
+  "warmup_decisions": 40,
+  "bootstrap_block_size": 6,
+  "bootstrap_resamples": 1000,
+  "reload_penalty_mb": 400.0,
+  "personas": [
+    {
+      "id": "P1_Developer",
+      "description": "IDE docs + API refs (low RAM, high revisit) mixed with idle social/feed tabs (high RAM, low revisit)",
+      "seed": 101,
+      "gamma": 0.985,
+      "lambda": 1.0,
+      "hot_ram_range_mb": [55, 110],
+      "cold_ram_range_mb": [320, 560],
+      "hot_revisit_prob": 0.88,
+      "cold_revisit_prob": 0.08
+    },
+    {
+      "id": "P2_Researcher",
+      "description": "Heavy PDF/paper reader tabs (medium-high RAM, moderate revisit) vs short search result tabs (low RAM, low revisit)",
+      "seed": 202,
+      "gamma": 0.985,
+      "lambda": 1.0,
+      "hot_ram_range_mb": [180, 320],
+      "cold_ram_range_mb": [140, 260],
+      "hot_revisit_prob": 0.80,
+      "cold_revisit_prob": 0.14
+    },
+    {
+      "id": "P3_HeavyMultitasker",
+      "description": "Chang et al. (CHI '21) asymmetric hoarding with 20..48 open tabs and spiky 420..700 MB SaaS tabs",
+      "seed": 303,
+      "gamma": 0.985,
+      "lambda": 1.0,
+      "hot_ram_range_mb": [65, 140],
+      "cold_ram_range_mb": [420, 700],
+      "hot_revisit_prob": 0.85,
+      "cold_revisit_prob": 0.10
+    },
+    {
+      "id": "P4_RegimeShift",
+      "description": "Abrupt mid-month project pivot inverting hot/cold feature clusters (tests D-LinUCB forgetting factor)",
+      "seed": 404,
+      "gamma": 0.92,
+      "lambda": 1.0,
+      "hot_ram_range_mb": [180, 300],
+      "cold_ram_range_mb": [180, 300],
+      "hot_revisit_prob": 0.88,
+      "cold_revisit_prob": 0.10
+    },
+    {
+      "id": "P5_UniformBaseline",
+      "description": "Honest neutral / low-headroom control: identical RAM & memoryless 0.50 revisit rate (expects ~0 lift over LRU)",
+      "seed": 505,
+      "gamma": 0.985,
+      "lambda": 1.0,
+      "hot_ram_range_mb": [200, 200],
+      "cold_ram_range_mb": [200, 200],
+      "hot_revisit_prob": 0.50,
+      "cold_revisit_prob": 0.50
+    }
+  ],
+  "secretbench_style": {
+    "positives": 250,
+    "negatives": 250,
+    "seed": 20270102,
+    "min_recall": 0.98,
+    "min_precision": 0.95,
+    "max_p95_ms": 0.5
+  },
+  "aeb_style_html": {
+    "pages": 12,
+    "content_pages": 10,
+    "guard_pages": 2,
+    "min_f1": 0.95,
+    "max_p95_ms": 5.0
+  }
+}

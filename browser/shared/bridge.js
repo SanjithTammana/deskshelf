@@ -3,14 +3,18 @@ export const MAX_OUTBOUND_BYTES = 256 * 1024; // 256 KiB app-level cap (F-U06)
 export const MAX_INBOUND_BYTES = 1024 * 1024; // Strict 1 MiB Chrome cap
 const OFFLINE_COOLDOWN_MS = 30_000;
 const COOLDOWN_KEY = 'ds_bridge_offline_until';
+const IN_FLIGHT_MAP = new Map();
 
 function byteLengthUtf8(str) {
   return new TextEncoder().encode(str).length;
 }
 
+const DEDUP_READ_TYPES = new Set(['hello', 'theme_get', 'board_get', 'ia_list', 'focus_get', 'status_get']);
+
 /**
  * Lazy single-spine Native Messaging client (the ONLY file calling connectNative).
  * No timer-driven retries and no persistent idle port so the MV3 service worker sleeps cleanly (F-U02).
+ * Single-flight dedup applies strictly to idempotent parameterless reads (Pass2-#11).
  */
 export async function sendBridgeMessage(message) {
   if (!message || typeof message !== 'object') {
@@ -20,6 +24,19 @@ export async function sendBridgeMessage(message) {
   if (byteLengthUtf8(encoded) > MAX_OUTBOUND_BYTES) {
     return { ok: false, error: 'frame_too_large' };
   }
+
+  const msgType = String(message.type || '');
+  if (!DEDUP_READ_TYPES.has(msgType)) {
+    return sendBridgeMessageInner(message);
+  }
+  if (IN_FLIGHT_MAP.has(msgType)) return IN_FLIGHT_MAP.get(msgType);
+
+  const p = sendBridgeMessageInner(message).finally(() => IN_FLIGHT_MAP.delete(msgType));
+  IN_FLIGHT_MAP.set(msgType, p);
+  return p;
+}
+
+async function sendBridgeMessageInner(message) {
 
   const runtime = globalThis.chrome && globalThis.chrome.runtime;
   if (!runtime || typeof runtime.connectNative !== 'function') {

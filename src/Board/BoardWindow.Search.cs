@@ -79,6 +79,7 @@ internal sealed partial class BoardWindow
         Command("Add widget", ShowGallery);
         Command("Add app", ShowApps);
         Command("Themes", ShowThemes);
+        Command("DeskSpace Control", () => OpenControlRequested?.Invoke());
         Command("Edit screen", () => SetEditing(true));
         Command("Add page", AddPage);
         for (var i = 0; i < Board.Pages && Board.Pages > 1; i++)

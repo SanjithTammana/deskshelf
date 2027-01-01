@@ -4,12 +4,15 @@ import { IA_STORAGE_KEY, mergeIaRule } from './shared/ia.js';
 
 const THEME_KEY = 'ds_theme_v1';
 const FOCUS_KEY = 'ds_focus_state_v1';
-const LAYOUT_KEY = 'ds_layout_v1';
+const DB_INSTANCE_KEY = 'ds_db_instance_id_v1';
+const PROPOSALS_KEY = 'ds_recent_proposals_v1';
 const DNR_RULE_BASE = 1000;
 const HOSTNAME_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/;
 
 let dnrQueue = Promise.resolve();
 let iaQueue = Promise.resolve();
+let tabEventTimer = 0;
+let cachedFocus = null;
 
 function sanitizeDomain(raw) {
   let s = String(raw || '').trim().toLowerCase();
@@ -22,6 +25,7 @@ function sanitizeDomain(raw) {
 }
 
 function enqueueDnrSync(focus) {
+  cachedFocus = focus || null;
   dnrQueue = dnrQueue.then(() => syncFocusDnrRulesInner(focus)).catch((e) => {
     console.warn('DeskSpace DNR sync failed:', e?.message || e);
   });
@@ -36,22 +40,20 @@ async function syncFocusDnrRulesInner(focus) {
   const addRules = [];
   const active = focus && focus.active && Date.now() >= (focus.rebound_at || 0);
   if (active && Array.isArray(focus.blocklist)) {
-    const extFocus = chrome.runtime.getURL('focus.html');
     const seen = new Set();
     for (const rawDomain of focus.blocklist) {
       if (addRules.length >= 50) break;
       const clean = sanitizeDomain(rawDomain);
       if (!clean || seen.has(clean)) continue;
       seen.add(clean);
+      // Block network request at DNR layer (works with zero host_permissions & zero web_accessible_resources).
+      // chrome.tabs.onUpdated below redirects the tab to focus.html with full #target= preservation.
       addRules.push({
         id: DNR_RULE_BASE + addRules.length,
         priority: 1,
-        action: {
-          type: 'redirect',
-          redirect: { url: extFocus + '?domain=' + encodeURIComponent(clean) }
-        },
+        action: { type: 'block' },
         condition: {
-          requestDomains: [clean],
+          urlFilter: `||${clean}^`,
           resourceTypes: ['main_frame']
         }
       });
@@ -60,11 +62,55 @@ async function syncFocusDnrRulesInner(focus) {
   await dnr.updateDynamicRules({ removeRuleIds: removeIds, addRules });
 }
 
+async function checkDbInstanceReset(remoteInstanceId) {
+  if (!remoteInstanceId || typeof remoteInstanceId !== 'string') return;
+  const res = await chrome.storage.local.get([DB_INSTANCE_KEY]);
+  const prev = res[DB_INSTANCE_KEY];
+  if (prev && prev !== remoteInstanceId) {
+    // Desktop DB was wiped — clear local IA rules & proposals so stale revs cannot resurrect (RT1-#1).
+    await chrome.storage.local.remove([IA_STORAGE_KEY, PROPOSALS_KEY]);
+  }
+  if (prev !== remoteInstanceId) {
+    await chrome.storage.local.set({ [DB_INSTANCE_KEY]: remoteInstanceId });
+  }
+}
+
+async function performFullSync() {
+  const helloResp = await sendBridgeMessage({ type: 'hello', protocol_version: 1, request_id: 'h_' + Date.now() });
+  if (helloResp.ok && helloResp.data?.payload?.db_instance_id) {
+    await checkDbInstanceReset(helloResp.data.payload.db_instance_id);
+  }
+  const resp = await sendBridgeMessage({ type: 'theme_get', request_id: String(Date.now()) });
+  if (resp.ok && resp.data?.payload) {
+    const cleanTheme = parseThemeExport(resp.data.payload);
+    await chrome.storage.local.set({ [THEME_KEY]: cleanTheme });
+  }
+  return resp;
+}
+
+async function restoreFocusDnrOnWake() {
+  const res = await chrome.storage.local.get([FOCUS_KEY]);
+  const focus = res[FOCUS_KEY] || null;
+  if (focus && focus.rebound_at && Date.now() >= focus.rebound_at) {
+    focus.rebound_at = 0;
+    await chrome.storage.local.set({ [FOCUS_KEY]: focus });
+  }
+  await enqueueDnrSync(focus);
+}
+
 chrome.runtime.onInstalled.addListener(() => {
   if (chrome.sidePanel?.setPanelBehavior) {
     chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {});
   }
+  restoreFocusDnrOnWake().catch(() => {});
 });
+
+if (chrome.runtime.onStartup) {
+  chrome.runtime.onStartup.addListener(() => {
+    restoreFocusDnrOnWake().catch(() => {});
+    performFullSync().catch(() => {});
+  });
+}
 
 chrome.alarms.onAlarm.addListener(async (alarm) => {
   if (alarm.name === 'ds_focus_rebound') {
@@ -72,7 +118,6 @@ chrome.alarms.onAlarm.addListener(async (alarm) => {
     const focus = res[FOCUS_KEY] || { active: false };
     focus.rebound_at = 0;
     await chrome.storage.local.set({ [FOCUS_KEY]: focus });
-    // storage.onChanged triggers serialized enqueueDnrSync automatically (F-C09).
   }
 });
 
@@ -91,18 +136,55 @@ chrome.omnibox.onInputEntered.addListener((text) => {
   chrome.tabs.create({ url: chrome.runtime.getURL('newtab.html') });
 });
 
+// Redirect blocked main-frame navigations to focus.html with zero web_accessible_resources / zero host_permissions.
+if (chrome.tabs?.onUpdated) {
+  chrome.tabs.onUpdated.addListener(async (tabId, changeInfo) => {
+    const navUrl = changeInfo.url || '';
+    if (!navUrl || !isSafeHttpUrl(navUrl)) return;
+    let focus = cachedFocus;
+    if (!focus) {
+      const res = await chrome.storage.local.get([FOCUS_KEY]);
+      focus = res[FOCUS_KEY] || null;
+      cachedFocus = focus;
+    }
+    if (!focus || !focus.active || Date.now() < (focus.rebound_at || 0) || !Array.isArray(focus.blocklist)) return;
+    let host;
+    try { host = new URL(navUrl).hostname.toLowerCase().replace(/^www\./, ''); } catch { return; }
+    for (const rawDomain of focus.blocklist) {
+      const clean = sanitizeDomain(rawDomain);
+      if (clean && (host === clean || host.endsWith('.' + clean))) {
+        const dest = `${chrome.runtime.getURL('focus.html')}?domain=${encodeURIComponent(clean)}#target=${navUrl}`;
+        chrome.tabs.update(tabId, { url: dest }).catch(() => {});
+        return;
+      }
+    }
+  });
+}
+
+// Lightweight metadata-only tab telemetry (debounced, zero polling, sleeps cleanly).
+if (chrome.tabs?.onActivated) {
+  chrome.tabs.onActivated.addListener(({ tabId }) => {
+    clearTimeout(tabEventTimer);
+    tabEventTimer = setTimeout(async () => {
+      try {
+        const tab = await chrome.tabs.get(tabId);
+        if (!tab?.url || !isSafeHttpUrl(tab.url)) return;
+        const domain = sanitizeDomain(tab.url) || '';
+        await sendBridgeMessage({
+          type: 'tab_event',
+          request_id: 'te_' + Date.now(),
+          payload: { url: tab.url, title: String(tab.title || '').slice(0, 120), domain, action: 'activated' }
+        });
+      } catch {}
+    }, 800);
+  });
+}
+
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   if (!msg || typeof msg !== 'object') return false;
 
   if (msg.type === 'DS_BRIDGE_SYNC') {
-    (async () => {
-      const resp = await sendBridgeMessage({ type: 'theme_get', request_id: String(Date.now()) });
-      if (resp.ok && resp.data?.payload) {
-        const cleanTheme = parseThemeExport(resp.data.payload);
-        await chrome.storage.local.set({ [THEME_KEY]: cleanTheme });
-      }
-      sendResponse(resp);
-    })();
+    performFullSync().then((resp) => sendResponse(resp)).catch((e) => sendResponse({ ok: false, error: String(e?.message || e) }));
     return true;
   }
 
@@ -123,6 +205,8 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       const cur = res[FOCUS_KEY] || { active: true, rebound_at: 0 };
       const next = { ...cur, active: true, blocklist: cleanList };
       await chrome.storage.local.set({ [FOCUS_KEY]: next });
+      await enqueueDnrSync(next);
+      sendBridgeMessage({ type: 'focus_set', request_id: 'fs_' + Date.now(), payload: { blocklist: cleanList } }).catch(() => {});
       sendResponse({ ok: true, blocklist: cleanList });
     })();
     return true;
@@ -134,9 +218,11 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       const res = await chrome.storage.local.get([FOCUS_KEY]);
       const cur = res[FOCUS_KEY] || { active: true, blocklist: [] };
       const reboundAt = Date.now() + minutes * 60_000;
-      const next = { ...cur, rebound_at: reboundAt }; // Default rule & blocklist untouched (Kovacs CHI '21)
+      const next = { ...cur, rebound_at: reboundAt };
       await chrome.storage.local.set({ [FOCUS_KEY]: next });
+      await enqueueDnrSync(next);
       await chrome.alarms.create('ds_focus_rebound', { when: reboundAt });
+      sendBridgeMessage({ type: 'focus_pause', request_id: 'fp_' + Date.now(), payload: { minutes } }).catch(() => {});
       sendResponse({ ok: true, rebound_at: reboundAt });
     })();
     return true;
@@ -156,7 +242,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
 
   if (msg.type === 'DS_WIPE_LOCAL') {
     (async () => {
-      await chrome.storage.local.remove([IA_STORAGE_KEY, 'ds_recent_proposals_v1']);
+      await chrome.storage.local.remove([IA_STORAGE_KEY, PROPOSALS_KEY]);
       sendResponse({ ok: true });
     })();
     return true;
@@ -179,6 +265,13 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
           world: 'ISOLATED',
           files: ['extractor.js']
         });
+        if (result && !result.bailout) {
+          sendBridgeMessage({
+            type: 'snapshot_ingest',
+            request_id: 'sn_' + Date.now(),
+            payload: { url: tab.url, title: tab.title || '', anchors: result.anchors, excerpt: result.excerpt, keywords: result.keywords }
+          }).catch(() => {});
+        }
         sendResponse({ ok: true, snapshot: result });
       } catch (e) {
         sendResponse({ ok: false, error: String(e?.message || e) });

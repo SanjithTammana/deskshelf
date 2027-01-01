@@ -31,7 +31,7 @@ body.ds-pattern-dots {
 }
 
 body.ds-pattern-glow {
-  background-image: radial-gradient(circle at 50% 0%, color-mix(in srgb, var(--ds-accent) 18%, transparent), transparent 55%);
+  background-image: radial-gradient(circle at 50% 0%, color-mix(in srgb, var(--ds-back1, var(--ds-accent)) 28%, transparent), transparent 60%);
 }
 
 body.ds-pattern-plain {

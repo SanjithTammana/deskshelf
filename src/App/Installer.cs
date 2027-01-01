@@ -60,6 +60,8 @@ internal static class Installer
                 {
                     if (!first) { Warn("DeskShelf started again while being updated. Try once more."); return; }
                     Replace(Environment.ProcessPath!, Paths.InstalledExe);
+                    var srcDir = Path.GetDirectoryName(Path.GetFullPath(Environment.ProcessPath!))!;
+                    InstallBridgeFiles(srcDir, Paths.InstallFolder, Paths.Data, hkcuOverride: null);
                     Migrate(running);
                 }
             }
@@ -250,8 +252,52 @@ internal static class Installer
         }
         foreach (var link in OurShortcuts().ToList()) Pins.Remove(link);
         Pins.SetStartup(false);
+        UninstallBridgeFiles(Paths.InstallFolder, Paths.Data, wipeData: false, hkcuOverride: null);
         if (Directory.Exists(Pins.StartFolder) && !Directory.EnumerateFileSystemEntries(Pins.StartFolder).Any()) Directory.Delete(Pins.StartFolder);
         RemoveLater(Environment.ProcessId, Paths.InstalledExe, @"HKCU:\" + Listed, Setup)?.Dispose();
+    }
+
+    /// <summary>
+    /// Installs sibling DeskSpaceHost.exe (when present), writes UTF-8 BOM-less com.deskspace.host.json
+    /// using the pinned OfficialExtensionId (never placeholder aaaa...), and registers all 5 HKCU browsers.
+    /// </summary>
+    internal static (string HostExePath, string ManifestPath) InstallBridgeFiles(
+        string sourceDir,
+        string targetBinDir,
+        string dataDir,
+        RegistryKey? hkcuOverride)
+    {
+        Directory.CreateDirectory(targetBinDir);
+        var srcHost = Path.Combine(Path.GetFullPath(sourceDir), Bridge.NativeMessagingInstaller.DedicatedHostExeName);
+        var dstHost = Path.Combine(Path.GetFullPath(targetBinDir), Bridge.NativeMessagingInstaller.DedicatedHostExeName);
+        if (File.Exists(srcHost) && !string.Equals(srcHost, dstHost, StringComparison.OrdinalIgnoreCase))
+            Replace(srcHost, dstHost);
+
+        var preferredHost = Bridge.NativeMessagingInstaller.ResolvePreferredHostExe(targetBinDir);
+        var dsDataDir = Path.Combine(Path.GetFullPath(dataDir), "deskspace");
+        var manifestPath = Bridge.NativeMessagingInstaller.WriteHostManifest(
+            dsDataDir, preferredHost, new[] { Bridge.NativeMessagingInstaller.OfficialExtensionId });
+        Bridge.NativeMessagingInstaller.RegisterAllBrowsers(manifestPath, hkcuOverride);
+        return (preferredHost, manifestPath);
+    }
+
+    /// <summary>Removes HKCU Native Messaging keys, host manifest, and DeskSpaceHost.exe cleanly.</summary>
+    internal static void UninstallBridgeFiles(
+        string targetBinDir,
+        string dataDir,
+        bool wipeData,
+        RegistryKey? hkcuOverride)
+    {
+        Bridge.NativeMessagingInstaller.UnregisterAllBrowsers(hkcuOverride);
+        var dsDataDir = Path.Combine(Path.GetFullPath(dataDir), "deskspace");
+        var manifestPath = Path.Combine(dsDataDir, Bridge.BridgeProtocol.HostName + ".json");
+        try { if (File.Exists(manifestPath)) File.Delete(manifestPath); } catch { }
+        var dstHost = Path.Combine(Path.GetFullPath(targetBinDir), Bridge.NativeMessagingInstaller.DedicatedHostExeName);
+        try { if (File.Exists(dstHost)) File.Delete(dstHost); } catch { }
+        if (wipeData && Directory.Exists(dsDataDir))
+        {
+            try { Directory.Delete(dsDataDir, recursive: true); } catch { }
+        }
     }
 
     // A program cannot delete its own file while running, so PowerShell finishes once that process has
@@ -265,9 +311,10 @@ internal static class Installer
             "try { [System.Threading.EventWaitHandle]::OpenExisting($env:DS_READY).Set() | Out-Null } catch { exit 1 }; " + // nobody waiting: do nothing
             "try { $lock.WaitOne(60000) | Out-Null } catch { }; " +
             "Wait-Process -Id $env:DS_WAIT -ErrorAction SilentlyContinue; " +
-            "foreach ($f in $env:DS_PROGRAM, ($env:DS_PROGRAM + '.new')) { " +
-            "for ($i = 0; $i -lt 40 -and (Test-Path -LiteralPath $f); $i++) { Remove-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue; Start-Sleep -Milliseconds 250 } }; " +
             "$d = Split-Path -LiteralPath $env:DS_PROGRAM; " +
+            "$h = Join-Path $d 'DeskSpaceHost.exe'; " +
+            "foreach ($f in $env:DS_PROGRAM, ($env:DS_PROGRAM + '.new'), $h, ($h + '.new')) { " +
+            "for ($i = 0; $i -lt 40 -and (Test-Path -LiteralPath $f); $i++) { Remove-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue; Start-Sleep -Milliseconds 250 } }; " +
             "if ((Test-Path -LiteralPath $d) -and -not (Get-ChildItem -LiteralPath $d -Force)) { Remove-Item -LiteralPath $d }; " +
             "if ($env:DS_KEY -and -not (Test-Path -LiteralPath $env:DS_PROGRAM)) { Remove-Item -LiteralPath $env:DS_KEY -Recurse -ErrorAction SilentlyContinue }";
         var start = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe"))

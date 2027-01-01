@@ -10,7 +10,10 @@ const dir = path.dirname(fileURLToPath(import.meta.url));
 const extractorSrc = fs.readFileSync(path.join(dir, 'extractor.js'), 'utf8');
 const desktopPngDir = path.join(os.tmpdir(), 'ds-visual-audit', 'desktop');
 const browserPngDir = path.join(os.tmpdir(), 'ds-visual-audit', 'browser');
-const pdfOutPath = 'c:\\Users\\sanji\\ClaudeOS\\projects\\dev\\deskspace\\benchmarks\\DeskSpace-v3-Visual-Audit.pdf';
+const outArgIdx = process.argv.indexOf('--out');
+const pdfOutPath = outArgIdx >= 0 && process.argv[outArgIdx + 1]
+  ? path.resolve(process.argv[outArgIdx + 1])
+  : path.resolve(dir, '..', 'benchmarks', 'DeskSpace-v3-Visual-Audit.pdf');
 
 fs.mkdirSync(browserPngDir, { recursive: true });
 fs.mkdirSync(path.dirname(pdfOutPath), { recursive: true });
@@ -171,8 +174,17 @@ const states = [];
 const controlAudit = [];
 
 try {
-  const targets = await waitForJson(`http://127.0.0.1:${dbgPort}/json/list`);
-  const pageTarget = targets.find((t) => t.type === 'page') || targets[0];
+  let targets = [];
+  let pageTarget = null;
+  for (let i = 0; i < 60; i++) {
+    try {
+      targets = await waitForJson(`http://127.0.0.1:${dbgPort}/json/list`);
+      pageTarget = Array.isArray(targets) ? (targets.find((t) => t.type === 'page') || targets[0]) : null;
+      if (pageTarget && pageTarget.webSocketDebuggerUrl) break;
+    } catch {}
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  if (!pageTarget?.webSocketDebuggerUrl) throw new Error('Brave CDP page target did not appear in time.');
   const ws = new WebSocket(pageTarget.webSocketDebuggerUrl);
   await new Promise((res, rej) => { ws.onopen = res; ws.onerror = rej; });
 

@@ -12,6 +12,12 @@ namespace DeskShelf.Bridge;
 /// </summary>
 internal static class NativeMessagingInstaller
 {
+    /// <summary>Pinned RSA-2048 SPKI public key matching browser/manifest.json for deterministic ID.</summary>
+    public const string OfficialExtensionPublicKey =
+        "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAzqxsjFUj4WkmasIPHcCYcdKnx73M9hrk6f6ZHvMzTxbQx8PwQviBG2Bb2sGueRXqkIs8hAO5iiP5F6qAeW3QYwB34TtaW4qNiSkf64SRwz/5I0HSpIA2aqDLvDSeo8tJYtrCkchu29YQbovNfW/ZFMuWzURTcU+WB/rA9bpExrFgZXiJWawDoHf+NjBLlRkYY9Z8MyO56uFg3x/ps9jsHOwsjA3ToM0U5PbditQqkDPnnwIXReM8BgCgN9ueK2iNEqGTkXE9lxRs2iMtt8tmtd7TzTqJAhCnmKr5rY2WnqjucLWaqMQUZwEAHOJ49mKK/HMRf8Z609FkNwbSunsbTwIDAQAB";
+
+    public static string OfficialExtensionId { get; } = ComputeExtensionId(OfficialExtensionPublicKey);
+
     public static readonly (string Browser, string SubKey)[] BrowserRegistryPaths =
     {
         ("Chrome",  $@"Software\Google\Chrome\NativeMessagingHosts\{BridgeProtocol.HostName}"),

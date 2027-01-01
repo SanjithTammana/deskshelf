@@ -26,6 +26,7 @@ internal sealed class ContextDb : IDisposable
     public string DbPath => _dbPath;
     public string DekPath => _dekPath;
     public string SqliteVersion { get; private set; } = "";
+    public string DbInstanceId { get; private set; } = "";
     public int AutoVacuumMode { get; private set; }
 
     public ContextDb(string directory, byte[]? testEntropy = null)
@@ -107,6 +108,7 @@ internal sealed class ContextDb : IDisposable
                 throw new InvalidOperationException($"Expected auto_vacuum=2 (INCREMENTAL), got {AutoVacuumMode}.");
 
             EnsureSchema(conn);
+            DbInstanceId = EnsureDbInstanceId(conn);
             _conn = conn;
         }
         catch
@@ -368,7 +370,9 @@ internal sealed class ContextDb : IDisposable
                     rev = excluded.rev,
                     deleted = excluded.deleted,
                     updated_at = excluded.updated_at
-                WHERE excluded.rev >= ia_overrides.rev;
+                WHERE excluded.rev > ia_overrides.rev
+                   OR (excluded.rev = ia_overrides.rev AND excluded.deleted > ia_overrides.deleted)
+                   OR (excluded.rev = ia_overrides.rev AND excluded.deleted = ia_overrides.deleted AND excluded.updated_at >= ia_overrides.updated_at);
                 """;
             cmd.Parameters.AddWithValue("$p", rule.Primitive);
             cmd.Parameters.AddWithValue("$k", TextBounds.Clip(rule.TargetKey, TextBounds.CanonicalKeyMax));
@@ -442,12 +446,73 @@ internal sealed class ContextDb : IDisposable
                 ORDER BY best_score ASC
                 LIMIT $lim;
                 """;
-            cmd.Parameters.AddWithValue("$q", query);
+            var safeQuery = SanitizeFtsQuery(query);
+            if (safeQuery is null) return list;
+            cmd.Parameters.AddWithValue("$q", safeQuery);
             cmd.Parameters.AddWithValue("$lim", Math.Clamp(limit, 1, 200));
             using var r = cmd.ExecuteReader();
             while (r.Read())
                 list.Add((r.GetInt64(0), r.GetString(1), r.GetString(2), r.GetDouble(3)));
             return list;
+        }
+    }
+
+    internal static string? SanitizeFtsQuery(string raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return null;
+        var span = raw.Length > 512 ? raw.AsSpan(0, 512) : raw.AsSpan();
+        var tokens = new List<string>(16);
+        var start = -1;
+        for (var i = 0; i <= span.Length && tokens.Count < 16; i++)
+        {
+            var isWord = i < span.Length && (char.IsLetterOrDigit(span[i]) || span[i] == '_');
+            if (isWord && start < 0) start = i;
+            else if (!isWord && start >= 0)
+            {
+                var len = Math.Min(64, i - start);
+                var tok = span.Slice(start, len).ToString().ToLowerInvariant();
+                if (tok.Length >= 1 && tok != "and" && tok != "or" && tok != "not" && tok != "near")
+                    tokens.Add($"\"{tok}\"");
+                start = -1;
+            }
+        }
+        return tokens.Count == 0 ? null : string.Join(" OR ", tokens.Distinct(StringComparer.Ordinal));
+    }
+
+    public void SaveModelState(string name, int version, byte[] blob)
+    {
+        if (string.IsNullOrWhiteSpace(name)) throw new ArgumentException("Model name required.", nameof(name));
+        lock (_gate)
+        {
+            var conn = RequireOpen();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = """
+                INSERT INTO model_state(name, version, blob, updated_at)
+                VALUES ($name, $ver, $blob, $ts)
+                ON CONFLICT(name) DO UPDATE SET
+                    version = excluded.version,
+                    blob = excluded.blob,
+                    updated_at = excluded.updated_at;
+                """;
+            cmd.Parameters.AddWithValue("$name", name);
+            cmd.Parameters.AddWithValue("$ver", version);
+            cmd.Parameters.AddWithValue("$blob", blob);
+            cmd.Parameters.AddWithValue("$ts", DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+            cmd.ExecuteNonQuery();
+        }
+    }
+
+    public (int Version, byte[] Blob)? LoadModelState(string name)
+    {
+        lock (_gate)
+        {
+            var conn = RequireOpen();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = "SELECT version, blob FROM model_state WHERE name = $name LIMIT 1;";
+            cmd.Parameters.AddWithValue("$name", name);
+            using var r = cmd.ExecuteReader();
+            if (!r.Read()) return null;
+            return (r.GetInt32(0), (byte[])r.GetValue(1));
         }
     }
 
@@ -766,9 +831,34 @@ internal sealed class ContextDb : IDisposable
                 UNIQUE(primitive, target_key)
             );
 
+            CREATE TABLE IF NOT EXISTS model_state (
+                name       TEXT PRIMARY KEY,
+                version    INTEGER NOT NULL,
+                blob       BLOB NOT NULL,
+                updated_at INTEGER NOT NULL
+            );
+
             INSERT OR REPLACE INTO schema_meta(key, value) VALUES('schema_version', '1');
             """;
         ExecuteNonQuery(conn, ddl);
+    }
+
+    private static string EnsureDbInstanceId(SqliteConnection conn)
+    {
+        using (var cmd = conn.CreateCommand())
+        {
+            cmd.CommandText = "SELECT value FROM schema_meta WHERE key = 'db_instance_id' LIMIT 1;";
+            if (cmd.ExecuteScalar() is string existing && existing.Length >= 8)
+                return existing;
+        }
+        var fresh = Guid.NewGuid().ToString("N");
+        using (var ins = conn.CreateCommand())
+        {
+            ins.CommandText = "INSERT OR REPLACE INTO schema_meta(key, value) VALUES('db_instance_id', $id);";
+            ins.Parameters.AddWithValue("$id", fresh);
+            ins.ExecuteNonQuery();
+        }
+        return fresh;
     }
 
     internal static byte[] LoadOrCreateDek(string dekPath, byte[] entropy)

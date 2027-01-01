@@ -12,9 +12,7 @@ internal static class Program
     internal const string Single = "DeskShelf.single"; // held while DeskShelf runs
     internal static string Channel = "DeskShelf"; // the pipe a second launch speaks through
     private static readonly List<FileSystemWatcher> Watchers = new();
-    private static Context.ContextDb? _contextDb;
-    private static Context.EventRingBuffer? _ringBuffer;
-    private static Context.IAOverrideStore? _iaStore;
+    private static DeskSpaceRuntime? _runtime;
 
     [STAThread]
     private static void Main(string[] args)
@@ -28,6 +26,11 @@ internal static class Program
         if (args is ["--deskspace-smoke", var smokeReport])
         {
             Environment.ExitCode = RunDeskSpaceSmoke(smokeReport);
+            return;
+        }
+        if (args is ["--deskspace-e2e-server", var readyFile])
+        {
+            Environment.ExitCode = RunDeskSpaceE2eServer(readyFile);
             return;
         }
 
@@ -108,6 +111,7 @@ internal static class Program
         window.PinRequested = Pin;
         window.MatchRequested = () => ApplyToWindows(window);
         window.RestoreRequested = () => ApplyToWindows(window, restore: true);
+        window.OpenControlRequested = () => Control.ControlWindow.ShowSingle(_runtime?.Db, _runtime?.Ring, _runtime?.IaStore, _runtime);
         if (board.Route(Board.Shortcuts())) window.Rebuild();
         Installer.Retarget();
         Installer.RestorePins(board, Path.Combine(Paths.Data, "pins"), Pins.StartFolder);
@@ -120,110 +124,32 @@ internal static class Program
         FollowScreen(window, screens);
         var running = new RunningIcons();
         running.Start(window);
-        // Optional DeskSpace Stage 1 data plane & hardened bridge (isolated from DeskShelf v2.2.0 core).
-        Collectors.WinEventCollector? winCollector = null;
+        // DeskSpace v3 live runtime (Stage 1 data plane + Stage 2 policies + hardened pipe IPC).
         Bridge.PipeServer? bridgeServer = null;
         try
         {
             var dsDir = Path.Combine(Paths.Data, "deskspace");
-            _contextDb = new Context.ContextDb(dsDir);
-            _contextDb.Open();
-            var segmenter = new Context.EpisodeSegmenter();
-            _ringBuffer = new Context.EventRingBuffer(_contextDb, segmenter);
-            _iaStore = new Context.IAOverrideStore(_contextDb);
-            winCollector = new Collectors.WinEventCollector();
-            winCollector.OnWindowChanged += info =>
-            {
-                _ringBuffer?.EnqueueScrubbed(
-                    info.TsUnixSec, Context.EntityKind.App,
-                    info.ExePath.Length > 0 ? info.ExePath : info.ClassName,
-                    info.Title, info.ExeName, "win_event", Context.SnapshotSource.Ide);
-            };
-            _ringBuffer.OnWiped += () => winCollector.Reset();
-            _ringBuffer.Start();
-            winCollector.Start();
-            var allowedClients = new List<string>();
-            if (Environment.ProcessPath is { Length: > 0 } selfPath)
-            {
-                allowedClients.Add(selfPath);
-                var appDir = Path.GetDirectoryName(Path.GetFullPath(selfPath));
-                if (!string.IsNullOrEmpty(appDir))
-                {
-                    var hostExe = Path.Combine(appDir, Bridge.NativeMessagingInstaller.DedicatedHostExeName);
-                    if (File.Exists(hostExe)) allowedClients.Add(hostExe);
-                }
-            }
-            bridgeServer = new Bridge.PipeServer(null, allowedClients, async (reqBytes, _) =>
-            {
-                try
-                {
-                    var msg = System.Text.Json.JsonSerializer.Deserialize<Bridge.BridgeMessage>(reqBytes, Bridge.BridgeProtocol.JsonOptions);
-                    if (msg?.Type == "hello")
-                    {
-                        if (msg.ProtocolVersion.HasValue && msg.ProtocolVersion.Value != Bridge.BridgeProtocol.ProtocolVersion)
-                            return System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(
-                                new Bridge.BridgeMessage("error", msg.RequestId, Bridge.BridgeProtocol.ProtocolVersion, Ok: false, Error: "protocol_mismatch"),
-                                Bridge.BridgeProtocol.JsonOptions);
-                        return System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(
-                            new Bridge.BridgeMessage("ack", msg.RequestId, Bridge.BridgeProtocol.ProtocolVersion, Ok: true, Paused: _ringBuffer?.IsPaused ?? false, DeskspaceVersion: Installer.Version),
-                            Bridge.BridgeProtocol.JsonOptions);
-                    }
-                    if (msg?.Type == "theme_get")
-                    {
-                        var themeJson = await window.Dispatcher.InvokeAsync(() => window.Board.Theme.ExportThemeJson()).Task.WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false);
-                        using var doc = System.Text.Json.JsonDocument.Parse(themeJson);
-                        return System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(
-                            new Bridge.BridgeMessage("theme_sync", msg.RequestId, Ok: true, Payload: doc.RootElement.Clone()),
-                            Bridge.BridgeProtocol.JsonOptions);
-                    }
-                    if (msg?.Type == "open_control")
-                    {
-                        await window.Dispatcher.InvokeAsync(() => Control.ControlWindow.ShowSingle(_contextDb, _ringBuffer, _iaStore)).Task.WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false);
-                        return System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(
-                            new Bridge.BridgeMessage("ack", msg.RequestId, Ok: true, Paused: _ringBuffer?.IsPaused ?? false),
-                            Bridge.BridgeProtocol.JsonOptions);
-                    }
-                    if (msg?.Type == "status_get")
-                    {
-                        var statusJson = System.Text.Json.JsonSerializer.Serialize(new
-                        {
-                            entities = _contextDb?.EntityCount() ?? 0,
-                            db_bytes = _contextDb?.DbSizeBytes() ?? 0,
-                            pending = _ringBuffer?.PendingCount ?? 0
-                        });
-                        using var sdoc = System.Text.Json.JsonDocument.Parse(statusJson);
-                        return System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(
-                            new Bridge.BridgeMessage("status", msg.RequestId, Ok: true, Paused: _ringBuffer?.IsPaused ?? false, Payload: sdoc.RootElement.Clone()),
-                            Bridge.BridgeProtocol.JsonOptions);
-                    }
-                    if (msg?.Type == "ia_list")
-                    {
-                        var iaJson = System.Text.Json.JsonSerializer.Serialize(_iaStore?.ActiveRules() ?? Array.Empty<Context.IaOverrideRule>());
-                        using var idoc = System.Text.Json.JsonDocument.Parse(iaJson);
-                        return System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(
-                            new Bridge.BridgeMessage("ia_rules", msg.RequestId, Ok: true, Payload: idoc.RootElement.Clone()),
-                            Bridge.BridgeProtocol.JsonOptions);
-                    }
-                    return System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(
-                        new Bridge.BridgeMessage("ack", msg?.RequestId, Ok: true, Paused: _ringBuffer?.IsPaused ?? false),
-                        Bridge.BridgeProtocol.JsonOptions);
-                }
-                catch
-                {
-                    return System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(
-                        new Bridge.BridgeMessage("error", Ok: false, Error: "bad_request"),
-                        Bridge.BridgeProtocol.JsonOptions);
-                }
-            });
+            _runtime = new DeskSpaceRuntime(
+                dsDir,
+                themeJsonProvider: () => window.Dispatcher.InvokeAsync(() => window.Board.Theme.ExportThemeJson()).Task.WaitAsync(TimeSpan.FromSeconds(2)).GetAwaiter().GetResult(),
+                boardTilesProvider: () => window.Dispatcher.InvokeAsync(() =>
+                    window.Board.AllTiles
+                        .Where(t => t.Kind == "apps")
+                        .SelectMany(t => t.Apps)
+                        .Take(20)
+                        .Select(a => new { title = Board.Stem(a), path = a })
+                        .ToArray()).Task.WaitAsync(TimeSpan.FromSeconds(2)).GetAwaiter().GetResult(),
+                openControlAction: () => _ = window.Dispatcher.InvokeAsync(() => Control.ControlWindow.ShowSingle(_runtime?.Db, _runtime?.Ring, _runtime?.IaStore, _runtime)));
+            _runtime.Start(startWinEventCollector: true);
+            var allowedClients = BuildAllowedPipeClients();
+            bridgeServer = new Bridge.PipeServer(null, allowedClients, _runtime.HandleBridgeMessageAsync);
             bridgeServer.Start();
         }
         catch (Exception e) { Log.Write($"deskspace init: {e.GetType().Name} {e.Message}"); }
         app.Exit += (_, _) =>
         {
             try { bridgeServer?.Dispose(); } catch { }
-            try { winCollector?.Dispose(); } catch { }
-            try { _ringBuffer?.Dispose(); } catch { }
-            try { _contextDb?.Dispose(); } catch { }
+            try { _runtime?.Dispose(); } catch { }
         };
         app.Exit += (_, _) =>
         {
@@ -368,6 +294,58 @@ internal static class Program
         if (helper is not null) AllowSetForegroundWindow(helper.Id); // Windows only prompts for the app in front
     }
 
+    private static List<string> BuildAllowedPipeClients()
+    {
+        var allowedClients = new List<string>();
+        if (Environment.ProcessPath is { Length: > 0 } selfPath)
+        {
+            allowedClients.Add(selfPath);
+            var appDir = Path.GetDirectoryName(Path.GetFullPath(selfPath));
+            if (!string.IsNullOrEmpty(appDir))
+            {
+                var hostExe = Path.Combine(appDir, Bridge.NativeMessagingInstaller.DedicatedHostExeName);
+                if (File.Exists(hostExe)) allowedClients.Add(hostExe);
+            }
+        }
+        return allowedClients;
+    }
+
+    // Isolated 3-process E2E server mode (no desktop takeover, %TEMP% DB, FileMode.CreateNew readyFile, 60s watchdog).
+    private static int RunDeskSpaceE2eServer(string readyFile)
+    {
+        var tmpDir = Path.Combine(Path.GetTempPath(), "ds-e2e-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var e2eTheme = new Theme { Name = "E2E Accent", Accent = "#00C896", Tile = "#0B0B0C", Ink = "#F4F4F4", Back1 = "#11332A", Back2 = "#050B09", Pattern = "Glow", Glass = 0.34 };
+            using var runtime = new DeskSpaceRuntime(
+                tmpDir,
+                themeJsonProvider: () => e2eTheme.ExportThemeJson(),
+                boardTilesProvider: () => new[] { new { title = "E2E Doc", path = "https://developer.mozilla.org" } });
+            runtime.Start(startWinEventCollector: false);
+            using var pipe = new Bridge.PipeServer(null, BuildAllowedPipeClients(), runtime.HandleBridgeMessageAsync);
+            pipe.Start();
+
+            using (var fs = new FileStream(readyFile, FileMode.CreateNew, FileAccess.Write, FileShare.Read))
+            using (var sw = new StreamWriter(fs, new UTF8Encoding(false)))
+                sw.Write($"ready db_instance_id={runtime.Db.DbInstanceId} pipe={pipe.PipeShortName}");
+
+            using var stdin = Console.OpenStandardInput();
+            var buf = new byte[16];
+            var readTask = stdin.ReadAsync(buf, 0, buf.Length);
+            readTask.Wait(TimeSpan.FromSeconds(60));
+            return 0;
+        }
+        catch (Exception ex)
+        {
+            try { File.WriteAllText(readyFile + ".err", ex.ToString()); } catch { }
+            return 1;
+        }
+        finally
+        {
+            try { if (Directory.Exists(tmpDir)) Directory.Delete(tmpDir, true); } catch { }
+        }
+    }
+
     // Headless single-file extraction smoke test for P-SEC-01 & P-IPC-02.
     private static int RunDeskSpaceSmoke(string reportPath)
     {
@@ -425,7 +403,7 @@ internal static class Program
     {
         if (request == "quit") { app.Shutdown(); return; }
         if (request == "edit") { window.SetEditing(true); return; }
-        if (request == "control") { Control.ControlWindow.ShowSingle(_contextDb, _ringBuffer, _iaStore); return; }
+        if (request == "control") { Control.ControlWindow.ShowSingle(_runtime?.Db, _runtime?.Ring, _runtime?.IaStore, _runtime); return; }
         var tile = window.Board.AllTiles.FirstOrDefault(t => t.Id == request);
         if (tile is null) return;
         var apps = tile.Apps.Where(Board.Exists).ToList();

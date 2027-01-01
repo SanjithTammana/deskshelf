@@ -102,6 +102,7 @@ internal sealed partial class BoardWindow
         CloseOverlay();
         Rebuild();
         Changed();
+        Control.ControlWindow.ActiveInstance?.RefreshTheme();
         if (Simulating) return;
         Pins.SetStartup(Board.Match.Startup); // whether or not the rest of Windows is being matched
         if (apply || Board.Match.Applied) MatchRequested?.Invoke();

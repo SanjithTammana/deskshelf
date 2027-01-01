@@ -27,7 +27,8 @@
     "nativeMessaging",
     "sidePanel",
     "alarms",
-    "declarativeNetRequest"
+    "declarativeNetRequest",
+    "favicon"
   ],
   "optional_permissions": [
     "history",

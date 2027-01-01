@@ -54,7 +54,7 @@ internal sealed partial class BoardWindow : Window
     public bool Previewing => Board.Root.Held is not null;
     public Tile? Open => _open;
     public Action<PinTarget>? PinRequested;
-    public Action? MatchRequested, RestoreRequested;
+    public Action? MatchRequested, RestoreRequested, OpenControlRequested;
 
     public BoardWindow(Board board, string file, Display? display = null)
     {

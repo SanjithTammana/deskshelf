@@ -25,13 +25,15 @@ export function mergeIaRule(localMap, incoming) {
   if (!Number.isSafeInteger(inRev) || inRev < 0) return next;
   const exRev = existing && Number.isSafeInteger(Number(existing.rev)) ? Number(existing.rev) : -1;
   const rawUpdated = Number(incoming.updated_at);
-  if (inRev >= exRev) {
+  const inDeleted = Boolean(incoming.deleted);
+  const exDeleted = existing ? Boolean(existing.deleted) : false;
+  if (inRev > exRev || (inRev === exRev && inDeleted && !exDeleted)) {
     next[id] = {
       primitive: incoming.primitive,
       target_key: incoming.target_key,
       value: incoming.value === undefined ? null : incoming.value,
       rev: inRev,
-      deleted: Boolean(incoming.deleted),
+      deleted: inDeleted,
       updated_at: Number.isFinite(rawUpdated) ? rawUpdated : Date.now()
     };
   }
